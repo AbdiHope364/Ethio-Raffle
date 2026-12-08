@@ -1,34 +1,32 @@
 {
-  "name": "ethioluck",
-  "version": "0.1.0",
+  "name": "raffle-platform-monorepo",
+  "version": "1.0.0",
   "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
   "scripts": {
-    "build": "turbo build",
-    "dev": "turbo dev",
-    "lint": "turbo lint",
-    "typecheck": "turbo typecheck",
-    "db:generate": "turbo db:generate",
-    "db:push": "turbo db:push",
-    "db:seed": "pnpm --filter @ethioluck/database seed",
-    "clean": "turbo clean"
+    "dev": "turbo run dev --parallel",
+    "dev:web": "turbo run dev --filter=@raffle/web",
+    "dev:admin": "turbo run dev --filter=@raffle/admin",
+    "build": "turbo run build",
+    "start": "turbo run start --parallel",
+    "start:web": "turbo run start --filter=@raffle/web",
+    "start:admin": "turbo run start --filter=@raffle/admin",
+    "lint": "turbo run lint",
+    "db:generate": "turbo run db:generate",
+    "db:push": "turbo run db:push",
+    "db:migrate": "npm --workspace=@raffle/database run db:migrate",
+    "db:migrate:deploy": "npm --workspace=@raffle/database run db:migrate:deploy",
+    "db:migrate:status": "npm --workspace=@raffle/database run db:migrate:status",
+    "db:seed": "turbo run db:seed",
+    "db:switch:pg": "node scripts/switch-db.js postgresql",
+    "db:switch:sqlite": "node scripts/switch-db.js sqlite"
   },
   "devDependencies": {
-    "autoprefixer": "^10.4.20",
-    "postcss": "^8.5.1",
-    "tailwindcss": "^3.4.17",
-    "turbo": "^2.4.0",
-    "typescript": "^5.7.3"
+    "turbo": "^2.3.3",
+    "typescript": "^5.7.2"
   },
-  "packageManager": "pnpm@10.0.0",
-  "engines": {
-    "node": ">=18.0.0"
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "@nestjs/core",
-      "@prisma/client",
-      "@prisma/engines",
-      "prisma"
-    ]
-  }
+  "packageManager": "npm@10.9.8"
 }

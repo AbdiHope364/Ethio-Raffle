@@ -1,14 +1,11 @@
 {
-  "$schema": "https://turbo.build/schema.json",
-  "ui": "tui",
   "tasks": {
     "build": {
-      "dependsOn": ["^build"],
+      "dependsOn": ["^build", "^db:generate"],
       "outputs": [".next/**", "!.next/cache/**", "dist/**"]
     },
-    "lint": {},
-    "typecheck": {
-      "dependsOn": ["^build"]
+    "lint": {
+      "dependsOn": ["^lint"]
     },
     "dev": {
       "cache": false,
@@ -18,6 +15,9 @@
       "cache": false
     },
     "db:push": {
+      "cache": false
+    },
+    "db:seed": {
       "cache": false
     }
   }

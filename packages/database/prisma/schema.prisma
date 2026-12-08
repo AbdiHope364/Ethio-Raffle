@@ -1,689 +1,540 @@
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
 generator client {
   provider = "prisma-client-js"
 }
 
-datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+// ====================================================
+// 1. DYNAMIC RBAC: ROLES & PERMISSIONS (§02, §08 & §09)
+// ====================================================
+
+model Role {
+  id          String           @id @default(uuid())
+  name        String           @unique // SUPER_ADMIN, OPERATIONS_ADMIN, FINANCE_ADMIN, COMPLIANCE_ADMIN, DRAW_OPERATOR, SUPPORT_AGENT, AGENT, SELLER, CUSTOMER, AUDITOR
+  description String?
+  createdAt   DateTime         @default(now())
+  users       User[]
+  permissions RolePermission[]
 }
 
-// ==========================================
-// ENUMS
-// ==========================================
-
-enum UserRole {
-  SUPER_ADMIN
-  ADMIN
-  FINANCE_ADMIN
-  KYC_ADMIN
-  DRAW_ADMIN
-  SELLER
-  BUYER
-  AGENT
+model Permission {
+  id          String           @id @default(uuid())
+  key         String           @unique // listing:approve, payout:approve, agent:suspend, draw:execute, dispute:arbitrate, audit:view...
+  description String?
+  createdAt   DateTime         @default(now())
+  roles       RolePermission[]
 }
 
-enum KycStatus {
-  PENDING
-  VERIFIED
-  REJECTED
-  EXPIRED
+model RolePermission {
+  id           String     @id @default(uuid())
+  roleId       String
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permissionId String
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
 }
 
-enum DocumentType {
-  NATIONAL_ID
-  PASSPORT
-  BUSINESS_LICENSE
-  TIN_CERTIFICATE
-  BUSINESS_REGISTRATION
-  FAYDA_ID
-}
-
-enum SellerStatus {
-  DRAFT
-  PENDING
-  UNDER_REVIEW
-  APPROVED
-  REJECTED
-  SUSPENDED
-}
-
-enum RaffleStatus {
-  DRAFT
-  SUBMITTED
-  UNDER_REVIEW
-  APPROVED
-  SCHEDULED
-  ACTIVE
-  PAUSED
-  SALES_CLOSED
-  DRAW_PENDING
-  DRAWING
-  COMPLETED
-  CANCELLED
-}
-
-enum PrizeType {
-  CASH
-  PHYSICAL_GOOD
-  VEHICLE
-  REAL_ESTATE
-  VOUCHER
-}
-
-enum TicketStatus {
-  AVAILABLE
-  RESERVED
-  SOLD
-  WINNER
-  CANCELLED
-  VOIDED
-}
-
-enum ReservationStatus {
-  PENDING
-  CONFIRMED
-  EXPIRED
-  RELEASED
-}
-
-enum PaymentStatus {
-  INITIATED
-  PENDING
-  SUCCESSFUL
-  FAILED
-  REFUNDED
-  SETTLED_PENDING_REFUND
-}
-
-enum PaymentProvider {
-  TELEBIRR
-  CBE_BIRR
-  CHAPA
-  BOA
-  FLUTTERWAVE
-  MOCK_SANDBOX
-}
-
-enum AccountType {
-  BANK_CASH
-  PAYMENT_CLEARING
-  CUSTOMER_REFUNDS_PAYABLE
-  SELLER_PAYABLE
-  PRIZE_POOL_PAYABLE
-  TAX_PAYABLE
-  PLATFORM_REVENUE
-  AGENT_COMMISSION_PAYABLE
-  USER_WALLET
-}
-
-enum DrawStatus {
-  SCHEDULED
-  COMMITTED
-  EXECUTED
-  VERIFIED
-  FAILED
-}
-
-enum ClaimStatus {
-  UNCLAIMED
-  PENDING_VERIFICATION
-  APPROVED
-  PAID_OUT
-  EXPIRED
-  REJECTED
-}
-
-enum PayoutStatus {
-  PENDING
-  PROCESSING
-  SUCCESSFUL
-  FAILED
-}
-
-enum AuditAction {
-  USER_LOGIN
-  KYC_SUBMITTED
-  KYC_VERIFIED
-  RAFFLE_CREATED
-  RAFFLE_UPDATED
-  RAFFLE_APPROVED
-  TICKET_RESERVED
-  TICKET_PURCHASED
-  TICKET_VOIDED
-  PAYMENT_INITIATED
-  PAYMENT_CONFIRMED
-  PAYMENT_REFUNDED
-  DRAW_COMMITTED
-  DRAW_EXECUTED
-  WINNER_DECLARED
-  PRIZE_CLAIMED
-  PAYOUT_PROCESSED
-  FEE_DEDUCTED
-  RECONCILIATION_RUN
-}
-
-// ==========================================
-// 1. USER & IDENTITY MODELS
-// ==========================================
+// ====================================================
+// 2. USER ACCOUNTS & IDENTITY
+// ====================================================
 
 model User {
-  id           String    @id @default(uuid())
-  phone        String    @unique
-  email        String?   @unique
-  passwordHash String?
-  name         String?
-  role         UserRole  @default(BUYER)
-  isVerified   Boolean   @default(false)
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  id            String    @id @default(uuid())
+  phone         String    @unique
+  fullName      String
+  nationalId    String?
+  role          String    @default("CUSTOMER") // CUSTOMER, AGENT, SELLER, ADMIN, SUPER_ADMIN, FINANCE_ADMIN, DRAW_OPERATOR
+  roleId        String?
+  roleObj       Role?     @relation(fields: [roleId], references: [id], onDelete: SetNull)
+  isVerified    Boolean   @default(false)
+  kycStatus     String    @default("UNVERIFIED") // UNVERIFIED, PENDING_VERIFICATION, VERIFIED, REJECTED
+  walletBalance Float     @default(0.0) // Winner wallet balance / cash payout balance
+  status        String    @default("ACTIVE") // ACTIVE, SUSPENDED
+  preferredLang String    @default("EN") // EN, AM
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
 
-  sellerProfile    SellerProfile?
-  kycVerifications KycVerification[]
-  agentProfile     Agent?
-  wallet           Wallet?
-  ledgerAccounts   LedgerAccount[]
-  tickets          Ticket[]
-  reservations     TicketReservation[]
-  payments         Payment[]
-  winners          Winner[]
-  notifications    Notification[]
-  auditLogs        AuditLog[]
-
-  @@index([phone])
-  @@index([email])
-  @@index([role])
+  agentProfile        Agent?
+  sellerProfile       Seller?
+  tickets             Ticket[]
+  purchaseOrders      PurchaseOrder[]
+  transactions        Transaction[]
+  adminLogs           AgentAccessLog[]     @relation("AdminChanger")
+  wonRaffles          Raffle[]             @relation("RaffleWinner")
+  notifications       Notification[]
+  dataSubjectRequests DataSubjectRequest[]
+  initiatedApprovals  TwoPersonApproval[]  @relation("Initiator")
+  authorizedApprovals TwoPersonApproval[]  @relation("Approver")
 }
 
-model SellerProfile {
-  id           String       @id @default(uuid())
-  userId       String       @unique
-  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  businessName String
-  tinNumber    String       @unique
-  status       SellerStatus @default(DRAFT)
-  createdAt    DateTime     @default(now())
-  updatedAt    DateTime     @updatedAt
+model Seller {
+  id                  String   @id @default(uuid())
+  userId              String   @unique
+  user                User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  businessName        String
+  contactPerson       String
+  phone               String
+  tinNumber           String?
+  licenseRef          String?  // Trade registration or business license doc ref
+  faydaIdNumber       String?  // National Fayda ID number
+  faydaIdDocUrl       String?  // High-resolution photo upload of Fayda ID
+  region              String   @default("Addis Ababa")
+  status              String   @default("PENDING") // PENDING, APPROVED, REJECTED, SUSPENDED
+  rejectionReason     String?
+  rejectionReasonCode String?  // DOCS_ILLEGIBLE, FAYDA_MISMATCH, TIN_INVALID, UNLICENSED_CATEGORY
+  payoutAccount       String?  // Telebirr / CBE Account for ticket proceeds
+  payoutBalance       Float    @default(0.0) // Unfrozen balance available for withdrawal
+  escrowBalance       Float    @default(0.0) // Locked balance pending verified delivery
+  commissionRate      Float    @default(8.0) // Platform fee percentage (e.g. 8%)
+  rating              Float    @default(5.0) // Average verified winner rating (1.0 - 5.0)
+  reviewsCount        Int      @default(0)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
 
-  business  Business?
-  documents SellerDocument[]
-  raffles   Raffle[]
-
-  @@index([userId])
-  @@index([status])
+  raffles             Raffle[]
+  reviews             Review[]
+  cashoutRequests     CashoutRequest[]
 }
-
-model Business {
-  id                 String        @id @default(uuid())
-  sellerProfileId    String        @unique
-  sellerProfile      SellerProfile @relation(fields: [sellerProfileId], references: [id], onDelete: Cascade)
-  companyName        String
-  registrationNumber String        @unique
-  address            String
-  city               String
-  subcity            String?
-  createdAt          DateTime      @default(now())
-}
-
-model SellerDocument {
-  id              String        @id @default(uuid())
-  sellerProfileId String
-  sellerProfile   SellerProfile @relation(fields: [sellerProfileId], references: [id], onDelete: Cascade)
-  type            DocumentType
-  fileUrl         String
-  status          KycStatus     @default(PENDING)
-  verifiedAt      DateTime?
-  createdAt       DateTime      @default(now())
-
-  @@index([sellerProfileId])
-}
-
-model KycVerification {
-  id               String       @id @default(uuid())
-  userId           String
-  user             User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  idNumber         String
-  idType           DocumentType
-  documentUrl      String
-  status           KycStatus    @default(PENDING)
-  rejectionReason  String?
-  verifiedByUserId String?
-  verifiedAt       DateTime?
-  createdAt        DateTime     @default(now())
-
-  @@index([userId])
-  @@index([status])
-}
-
-// ==========================================
-// 2. AGENTS & FIELD SALES
-// ==========================================
 
 model Agent {
-  id             String   @id @default(uuid())
-  userId         String   @unique
-  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  agentCode      String   @unique
-  commissionRate Float    @default(0.05)
-  status         String   @default("ACTIVE")
-  createdAt      DateTime @default(now())
+  id              String           @id @default(uuid())
+  userId          String           @unique
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fullName        String
+  businessName    String?
+  nationalIdRef   String?
+  region          String           @default("Addis Ababa")
+  tier            String           @default("AGENT") // AGENT, SUPER_AGENT
+  status          String           @default("PENDING") // PENDING, ACTIVE, SUSPENDED, REVOKED
+  commissionRate  Float            @default(5.0) // 5% by default
+  dailySalesLimit Float            @default(50000.0) // Daily limit in ETB
+  walletMode      String           @default("PREPAID") // PREPAID, POSTPAID
+  floatBalance    Float            @default(0.0) // Current available float
+  creditLimit     Float            @default(0.0) // Credit limit for postpaid
+  createdByAdminId String?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
 
-  tickets           Ticket[]
-  agentTransactions AgentTransaction[]
-
-  @@index([userId])
-  @@index([agentCode])
+  ledgerEntries   AgentLedger[]
+  accessLogs      AgentAccessLog[]
+  soldTickets     Ticket[]         @relation("SoldByAgent")
 }
 
-model AgentTransaction {
-  id        String   @id @default(uuid())
-  agentId   String
-  agent     Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
-  amount    Float
-  type      String   // FLOAT_TOPUP | COMMISSION_EARNED | TICKET_SALE
-  reference String?
-  createdAt DateTime @default(now())
-
-  @@index([agentId])
-  @@index([createdAt])
+model AgentLedger {
+  id           String   @id @default(uuid())
+  agentId      String
+  agent        Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  entryType    String   // TOPUP, SALE_DEDUCTION, COMMISSION_ACCRUED, PAYOUT, ADJUSTMENT
+  amount       Float
+  balanceAfter Float
+  referenceId  String?
+  note         String?
+  createdAt    DateTime @default(now())
 }
 
-// ==========================================
-// 3. RAFFLES, PRIZES & RULES
-// ==========================================
+model AgentAccessLog {
+  id                 String   @id @default(uuid())
+  agentId            String
+  agent              Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  changedByAdminId   String?
+  adminUser          User?    @relation("AdminChanger", fields: [changedByAdminId], references: [id], onDelete: SetNull)
+  action             String   // GRANTED, SUSPENDED, REVOKED, PERMISSION_UPDATED, LIMIT_CHANGED
+  details            String   // JSON string with change details
+  createdAt          DateTime @default(now())
+}
+
+// ====================================================
+// 3. RAFFLE CAMPAIGNS, LIFECYCLE & DRAW ENGINE
+// ====================================================
 
 model Raffle {
-  id                String       @id @default(uuid())
-  sellerProfileId   String
-  sellerProfile     SellerProfile @relation(fields: [sellerProfileId], references: [id], onDelete: Cascade)
-  title             String
-  slug              String       @unique
-  category          String?      @default("GENERAL")
-  description       String
-  ticketPrice       Float
-  totalTickets      Int
-  soldTickets       Int          @default(0)
-  maxTicketsPerUser Int          @default(100)
-  status            RaffleStatus @default(DRAFT)
-  startDate         DateTime
-  endDate           DateTime
-  drawDate          DateTime?
-  createdAt         DateTime     @default(now())
-  updatedAt         DateTime     @updatedAt
+  id                  String        @id @default(uuid())
+  sellerId            String?
+  seller              Seller?       @relation(fields: [sellerId], references: [id], onDelete: SetNull)
+  title               String
+  titleAm             String?
+  description         String
+  descriptionAm       String?
+  category            String        @default("VEHICLE") // VEHICLE, ELECTRONICS, REAL_ESTATE, CASH, LUXURY
+  prizeName           String
+  prizeNameAm         String?
+  prizeImage          String        // Primary cover image
+  photo1              String?       // Photo 1 of 3 (Distinct Angle)
+  photo2              String?       // Photo 2 of 3 (Distinct Angle)
+  photo3              String?       // Photo 3 of 3 (Distinct Angle)
+  declaredMarketValue Float         @default(0.0) // Seller declared market value
+  counterOfferPrice   Float?        // Admin anti-gouging mandatory counter-offer price
+  appraisalStatus     String        @default("APPROVED") // PENDING_REVIEW, APPROVED, COUNTER_OFFER_ISSUED, REJECTED
+  prizeValue          Float         // Approved valuation
+  ticketPrice         Float
+  totalTickets        Int
+  soldTickets         Int           @default(0)
+  maxTicketsPerUser   Int           @default(100)
+  
+  // State Machine Lifecycle (§21): DRAFT, PUBLISHED, OPEN, SALES_CLOSED, SNAPSHOT_LOCKED, DRAW_PENDING, DRAWING, WINNER_SELECTED, PRIZE_PENDING, PRIZE_PAID, COMPLETED, CANCELLED
+  status              String        @default("OPEN")
+  moderationStatus    String        @default("APPROVED") // PENDING_APPROVAL, APPROVED, REJECTED
+  moderationNotes     String?
+  rejectionReasonCode String?       // PRICE_GOUGING, INSUFFICIENT_PHOTOS, PROHIBITED_ITEM, INVALID_TERMS
+  sellerDrawConsent   Boolean       @default(false) // Required for under-subscribed draws
+  adminDrawConsent    Boolean       @default(false) // Required for under-subscribed draws
+  sellerConsentAt     DateTime?     // Exact timestamp when seller gave draw consent
+  adminConsentAt      DateTime?     // Exact timestamp when admin gave draw consent
+  dualConsentFlag     Boolean       @default(false) // True when both seller & admin consented
+  fallbackPolicy      String        @default("NONE") // NONE, EXTENDED, REFUNDED
+  extendedUntil       DateTime?
+  drawDate            DateTime
+  drawScheduledTime   DateTime?     // Scheduled exact 12:00 AM Midnight execution timestamp
+  drawnAt             DateTime?     // Exact timestamp when the provably fair draw occurred
+  commitHash          String?
+  secretSeed          String?
+  publicEntropy       String?       // External blockhash / public entropy source
+  revealedSeed        String?
+  winningTicketNumber Int?
+  winnerUserId        String?
+  winnerUser          User?         @relation("RaffleWinner", fields: [winnerUserId], references: [id], onDelete: SetNull)
+  winnerTicketId      String?
+  winnerChoice        String        @default("PENDING_SELECTION") // PENDING_SELECTION, ITEM, CASH
+  cashEquivalentAmount Float        @default(0.0) // Value offered if winner chooses cash
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
 
-  prizes          RafflePrize[]
-  rules           RaffleRule[]
+  tickets             Ticket[]
+  purchaseOrders      PurchaseOrder[]
+  transactions        Transaction[]
+  drawSnapshot        DrawSnapshot?
+  drawAudit           DrawAudit?
+  redemption          Redemption?
+  reviews             Review[]
+  notifications       Notification[]
+}
+
+// Immutable Snapshot created prior to draw execution (§06)
+model DrawSnapshot {
+  id                 String   @id @default(uuid())
+  raffleId           String   @unique
+  raffle             Raffle   @relation(fields: [raffleId], references: [id], onDelete: Cascade)
+  snapshotNumber     String   @unique // SNAP-2026-0001
+  totalTickets       Int
+  soldTickets        Int
+  eligibleTicketCount Int
+  ticketUniverseHash String   // Merkle/SHA-256 hash of all eligible ticket numbers & owners
+  commitmentHash     String   // Initial SHA-256 commitment published before ticket #1
+  secretSeedHash     String   // SHA-256(secretSeed)
+  publicEntropy      String?  // Public random source (e.g. Ethiopian Telecom batch ref)
+  algorithmVersion   String   @default("SHA-256-COMMIT-REVEAL-v2")
+  snapshotHash       String   // Master integrity hash: SHA256(raffleId:ticketHash:seedHash)
+  createdAt          DateTime @default(now())
+}
+
+model DrawAudit {
+  id                  String   @id @default(uuid())
+  raffleId            String   @unique
+  raffle              Raffle   @relation(fields: [raffleId], references: [id], onDelete: Cascade)
+  commitHash          String
+  secretSeed          String
+  publicEntropy       String?
+  revealedAt          DateTime @default(now())
+  totalSoldTickets    Int
+  winningTicketNumber Int
+  formulaDescription  String
+  verifiedBy          String?
+  createdAt           DateTime @default(now())
+}
+
+// ====================================================
+// 4. DECOUPLED PURCHASE & ATOMIC TICKETING PIPELINE (§02 & §04)
+// ====================================================
+
+model PurchaseOrder {
+  id              String           @id @default(uuid())
+  orderNumber     String           @unique // PUR-20260830-00125
+  customerPhone   String
+  userId          String?
+  user            User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
+  raffleId        String
+  raffle          Raffle           @relation(fields: [raffleId], references: [id], onDelete: Cascade)
+  quantity        Int              @default(1)
+  unitPrice       Float
+  totalAmount     Float
+  status          String           @default("PENDING") // PENDING, PAID, CANCELLED, EXPIRED
+  expiresAt       DateTime         // Order reservation expiry (e.g. 15 mins)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  paymentAttempts PaymentAttempt[]
   tickets         Ticket[]
-  reservations    TicketReservation[]
-  draws           Draw[]
-  taxTransactions TaxTransaction[]
-  platformFees    PlatformFee[]
-
-  @@index([sellerProfileId])
-  @@index([status])
-  @@index([startDate, endDate])
-}
-
-model RafflePrize {
-  id          String    @id @default(uuid())
-  raffleId    String
-  raffle      Raffle    @relation(fields: [raffleId], references: [id], onDelete: Cascade)
-  tier        Int       @default(1) // 1 = Grand Prize, 2 = Runner up, etc.
-  title       String
-  description String?
-  prizeType   PrizeType @default(CASH)
-  cashValue   Float
-  imageUrl    String?
-  createdAt   DateTime  @default(now())
-
-  winners Winner[]
-
-  @@index([raffleId, tier])
-}
-
-model RaffleRule {
-  id        String   @id @default(uuid())
-  raffleId  String
-  raffle    Raffle   @relation(fields: [raffleId], references: [id], onDelete: Cascade)
-  ruleKey   String
-  ruleValue String
-  createdAt DateTime @default(now())
-
-  @@index([raffleId])
-}
-
-// ==========================================
-// 4. TICKETS & RESERVATIONS
-// ==========================================
-
-model Ticket {
-  id                  String             @id @default(uuid())
-  raffleId            String
-  raffle              Raffle             @relation(fields: [raffleId], references: [id], onDelete: Cascade)
-  buyerId             String?
-  buyer               User?              @relation(fields: [buyerId], references: [id], onDelete: SetNull)
-  agentId             String?
-  agent               Agent?             @relation(fields: [agentId], references: [id], onDelete: SetNull)
-  ticketNumber        String
-  price               Float
-  status              TicketStatus       @default(AVAILABLE)
-  reservedUntil       DateTime?
-  purchasedAt         DateTime?
-  voidReason          String?
-  voidedAt            DateTime?
-
-  winner              Winner?
-  ticketReservationId String?
-  reservation         TicketReservation? @relation(fields: [ticketReservationId], references: [id], onDelete: SetNull)
-
-  @@unique([raffleId, ticketNumber])
-  @@index([raffleId, status])
-  @@index([buyerId])
-  @@index([agentId])
-  @@index([reservedUntil])
-}
-
-model TicketReservation {
-  id            String            @id @default(uuid())
-  raffleId      String
-  raffle        Raffle            @relation(fields: [raffleId], references: [id], onDelete: Cascade)
-  userId        String
-  user          User              @relation(fields: [userId], references: [id], onDelete: Cascade)
-  ticketNumbers String[]
-  ticketCount   Int
-  totalAmount   Float             @default(0.0)
-  status        ReservationStatus @default(PENDING)
-  expiresAt     DateTime
-  createdAt     DateTime          @default(now())
-
-  tickets  Ticket[]
-  payments Payment[]
-
-  @@index([raffleId, userId])
-  @@index([expiresAt, status])
-}
-
-// ==========================================
-// 5. PAYMENTS & FINANCIAL LEDGER
-// ==========================================
-
-model Payment {
-  id             String             @id @default(uuid())
-  userId         String
-  user           User               @relation(fields: [userId], references: [id], onDelete: Cascade)
-  reservationId  String?
-  reservation    TicketReservation? @relation(fields: [reservationId], references: [id], onDelete: SetNull)
-  idempotencyKey String?            @unique
-  amount         Float
-  currency       String             @default("ETB")
-  provider       PaymentProvider
-  reference      String             @unique
-  status         PaymentStatus      @default(INITIATED)
-  createdAt      DateTime           @default(now())
-  updatedAt      DateTime           @updatedAt
-
-  attempts PaymentAttempt[]
-  webhooks PaymentWebhook[]
-
-  @@index([userId])
-  @@index([reservationId])
-  @@index([reference])
-  @@index([status])
 }
 
 model PaymentAttempt {
-  id            String        @id @default(uuid())
-  paymentId     String
-  payment       Payment       @relation(fields: [paymentId], references: [id], onDelete: Cascade)
-  providerTxRef String?
-  rawRequest    String?
-  rawResponse   String?
-  status        PaymentStatus
-  createdAt     DateTime      @default(now())
-
-  @@index([paymentId])
+  id                   String        @id @default(uuid())
+  purchaseOrderId      String
+  purchaseOrder        PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  provider             String        // CHAPA, TELEBIRR, CBE_BIRR, SANTIMPAY, AGENT_CASH
+  providerReference    String?       @unique // External transaction reference from payment provider
+  amount               Float
+  status               String        @default("PENDING") // PENDING, SUCCESS, FAILED, REFUNDED
+  idempotencyKey       String        @unique // Prevents double-processing of webhooks
+  rawWebhookPayload    String?       // Full audit payload from payment gateway
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
 }
 
-model PaymentWebhook {
-  id           String          @id @default(uuid())
-  paymentId    String?
-  payment      Payment?        @relation(fields: [paymentId], references: [id], onDelete: SetNull)
-  provider     PaymentProvider
-  eventPayload String
-  signature    String?
-  processed    Boolean         @default(false)
-  createdAt    DateTime        @default(now())
-
-  @@index([paymentId])
-  @@index([processed])
+model PaymentEvent {
+  id              String    @id @default(uuid())
+  provider        String    // CHAPA, TELEBIRR, CBE_BIRR, SANTIMPAY
+  providerEventId String    @unique // Unique event reference / tx_ref from webhook
+  providerRef     String?
+  amount          Float?
+  currency        String?   @default("ETB")
+  status          String    @default("RECEIVED") // RECEIVED, PROCESSED, DUPLICATE_IGNORED, FAILED
+  payload         String    // Raw JSON payload
+  receivedAt      DateTime  @default(now())
+  processedAt     DateTime?
 }
 
-model Wallet {
-  id            String   @id @default(uuid())
-  userId        String   @unique
-  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  balance       Float    @default(0.0)
-  lockedBalance Float    @default(0.0)
-  currency      String   @default("ETB")
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+model Ticket {
+  id                 String         @id @default(uuid())
+  raffleId           String
+  raffle             Raffle         @relation(fields: [raffleId], references: [id], onDelete: Cascade)
+  purchaseOrderId    String?
+  purchaseOrder      PurchaseOrder? @relation(fields: [purchaseOrderId], references: [id], onDelete: SetNull)
+  userId             String?
+  user               User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
+  customerPhone      String?
+  ticketNumber       Int
+  transactionId      String?
+  transaction        Transaction?   @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+  soldByAgentId      String?
+  soldByAgent        Agent?         @relation("SoldByAgent", fields: [soldByAgentId], references: [id], onDelete: SetNull)
+  purchaseMethod     String         @default("ONLINE") // ONLINE, AGENT_CASH, USSD
+  verificationCode   String?        @unique // Minted ONLY upon payment completion
+  qrVerificationUrl  String?        // Signed opaque URL for public verification
+  vatDeductedAmount  Float          @default(0.0) // 15% Statutory VAT deducted at source
+  netEscrowAmount    Float          @default(0.0) // 85% Net ticket pool locked in platform escrow
+  status             String         @default("ACTIVE") // ACTIVE, RESERVED, REFUNDED, EXPIRED, CANCELLED
+  reservedUntil      DateTime?      // Hold expiration
+  reservedByPhone    String?        // Customer phone hold
+  createdAt          DateTime       @default(now())
 
-  @@index([userId])
+  @@unique([raffleId, ticketNumber])
 }
+
+model Transaction {
+  id             String    @id @default(uuid())
+  userId         String?
+  user           User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  raffleId       String
+  raffle         Raffle    @relation(fields: [raffleId], references: [id], onDelete: Cascade)
+  customerPhone  String?
+  txRef          String    @unique
+  amount         Float
+  ticketCount    Int       @default(1)
+  vatAmount      Float     @default(0.0) // 15% VAT component
+  netAmount      Float     @default(0.0) // Net escrow component
+  paymentMethod  String    // CHAPA, SANTIMPAY, TELEBIRR, CBE_BIRR, AGENT_CASH
+  status         String    @default("PENDING") // PENDING, SUCCESS, FAILED, EXPIRED, REFUNDED
+  expiresAt      DateTime? // 1-hour transaction booking expiration timestamp
+  rawPayload     String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  tickets        Ticket[]
+}
+
+// ====================================================
+// 5. DOUBLE-ENTRY FINANCIAL LEDGER (§03)
+// ====================================================
 
 model LedgerAccount {
-  id          String      @id @default(uuid())
-  userId      String?
-  user        User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
-  accountType AccountType
+  id          String        @id @default(uuid())
+  code        String        @unique // 1010-CASH-TRANSIT, 2010-PRIZE-ESCROW, 2020-VAT-PAYABLE, 2030-AGENT-COMMISSION, 4010-PLATFORM-REVENUE
   name        String
-  balance     Float       @default(0.0)
-  createdAt   DateTime    @default(now())
+  type        String        // ASSET, LIABILITY, EQUITY, REVENUE, EXPENSE
+  currency    String        @default("ETB")
+  balance     Float         @default(0.0)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
 
-  debitEntries  LedgerEntry[] @relation("DebitAccount")
-  creditEntries LedgerEntry[] @relation("CreditAccount")
+  entries     LedgerEntry[]
+}
 
-  @@index([accountType])
-  @@index([userId])
+model LedgerTransaction {
+  id                String        @id @default(uuid())
+  transactionNumber String        @unique // LTX-20260830-0001
+  referenceType     String        // TICKET_PURCHASE, AGENT_COMMISSION, VAT_REMITTANCE, SELLER_PAYOUT, REFUND, ADJUSTMENT
+  referenceId       String?       // ID of ticket, cashout, or purchase order
+  description       String
+  status            String        @default("POSTED") // POSTED, VOIDED
+  postedAt          DateTime      @default(now())
+  createdAt         DateTime      @default(now())
+
+  entries           LedgerEntry[]
 }
 
 model LedgerEntry {
-  id              String        @id @default(uuid())
-  debitAccountId  String
-  debitAccount    LedgerAccount @relation("DebitAccount", fields: [debitAccountId], references: [id])
-  creditAccountId String
-  creditAccount   LedgerAccount @relation("CreditAccount", fields: [creditAccountId], references: [id])
-  amount          Float
-  description     String
-  referenceId     String?
-  createdAt       DateTime      @default(now())
-
-  @@index([debitAccountId])
-  @@index([creditAccountId])
-  @@index([createdAt])
+  id                  String            @id @default(uuid())
+  ledgerTransactionId String
+  ledgerTransaction   LedgerTransaction @relation(fields: [ledgerTransactionId], references: [id], onDelete: Cascade)
+  ledgerAccountId     String
+  ledgerAccount       LedgerAccount     @relation(fields: [ledgerAccountId], references: [id], onDelete: Cascade)
+  entryType           String            // DEBIT, CREDIT
+  amount              Float
+  createdAt           DateTime          @default(now())
 }
 
-// ==========================================
-// 6. DRAW ENGINE & PROVABLE FAIRNESS
-// ==========================================
-
-model Draw {
-  id            String     @id @default(uuid())
-  raffleId      String
-  raffle        Raffle     @relation(fields: [raffleId], references: [id], onDelete: Cascade)
-  status        DrawStatus @default(SCHEDULED)
-  scheduledTime DateTime
-  executedTime  DateTime?
-  createdAt     DateTime   @default(now())
-
-  snapshot   DrawSnapshot?
-  commitment DrawCommitment?
-  result     DrawResult?
-  winners    Winner[]
-
-  @@index([raffleId])
-  @@index([status])
+model TaxLedger {
+  id              String   @id @default(uuid())
+  transactionId   String?
+  ticketId        String?
+  raffleId        String
+  ticketPrice     Float
+  vatAmount       Float    // Exactly 15% statutory Ethiopian VAT
+  netEscrowAmount Float    // 85% Escrow
+  remittedToGov   Boolean  @default(false)
+  createdAt       DateTime @default(now())
 }
 
-model DrawSnapshot {
-  id                   String   @id @default(uuid())
-  drawId               String   @unique
-  draw                 Draw     @relation(fields: [drawId], references: [id], onDelete: Cascade)
-  eligibleTicketCount Int
-  ticketsMerkleRoot    String
-  snapshotHash         String
-  createdAt            DateTime @default(now())
+model CashoutRequest {
+  id            String    @id @default(uuid())
+  sellerId      String
+  seller        Seller    @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+  amount        Float
+  payoutAccount String
+  status        String    @default("PENDING_REVIEW") // PENDING_REVIEW, APPROVED, REJECTED
+  adminNote     String?
+  createdAt     DateTime  @default(now())
+  reviewedAt    DateTime?
 }
 
-model DrawCommitment {
-  id             String   @id @default(uuid())
-  drawId         String   @unique
-  draw           Draw     @relation(fields: [drawId], references: [id], onDelete: Cascade)
-  secretSeedHash String
-  blockHash      String
-  timestamp      DateTime @default(now())
-  createdAt      DateTime @default(now())
-}
+// ====================================================
+// 6. TWO-PERSON RULE & IMMUTABLE AUDIT LOGS (§07 & §09)
+// ====================================================
 
-model DrawResult {
-  id                 String   @id @default(uuid())
-  drawId             String   @unique
-  draw               Draw     @relation(fields: [drawId], references: [id], onDelete: Cascade)
-  revealedSeed       String
-  winningNumbersJson String
-  proofHash          String
-  verified           Boolean  @default(false)
-  createdAt          DateTime @default(now())
-}
-
-// ==========================================
-// 7. WINNERS, CLAIMS & PAYOUTS
-// ==========================================
-
-model Winner {
-  id        String      @id @default(uuid())
-  drawId    String
-  draw      Draw        @relation(fields: [drawId], references: [id], onDelete: Cascade)
-  ticketId  String      @unique
-  ticket    Ticket      @relation(fields: [ticketId], references: [id], onDelete: Cascade)
-  prizeId   String
-  prize     RafflePrize @relation(fields: [prizeId], references: [id], onDelete: Cascade)
-  userId    String
-  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
-  rank      Int         @default(1)
-  createdAt DateTime    @default(now())
-
-  claim PrizeClaim?
-
-  @@index([drawId])
-  @@index([userId])
-}
-
-model PrizeClaim {
-  id         String      @id @default(uuid())
-  winnerId   String      @unique
-  winner     Winner      @relation(fields: [winnerId], references: [id], onDelete: Cascade)
-  claimCode  String      @unique
-  status     ClaimStatus @default(UNCLAIMED)
-  claimedAt  DateTime?
-  expiresAt  DateTime
-  createdAt  DateTime    @default(now())
-
-  payout PrizePayout?
-
-  @@index([claimCode])
-  @@index([status])
-}
-
-model PrizePayout {
-  id            String       @id @default(uuid())
-  prizeClaimId  String       @unique
-  prizeClaim    PrizeClaim   @relation(fields: [prizeClaimId], references: [id], onDelete: Cascade)
-  grossAmount   Float
-  taxDeducted   Float        @default(0.0)
-  netAmount     Float
-  payoutMethod  String
-  status        PayoutStatus @default(PENDING)
-  processedAt   DateTime?
-  createdAt     DateTime     @default(now())
-
-  @@index([status])
-}
-
-// ==========================================
-// 8. TAXATION & PLATFORM FEES
-// ==========================================
-
-model TaxConfiguration {
-  id                 String   @id @default(uuid())
-  name               String
-  vatEnabled         Boolean  @default(true)
-  ratePercent        Float    @default(15.0) // 15% Ethiopian VAT / Tax Rate
-  isThresholdActive Boolean  @default(true)
-  thresholdAmount    Float    @default(1000.0) // 1,000 ETB minimum threshold
-  feeMode            String   @default("PERCENTAGE") // PERCENTAGE | FIXED_PER_TICKET
-  platformFeePercent Float    @default(5.0) // 5% default
-  fixedFeePerTicket  Float    @default(10.0) // 10 ETB per ticket option
-  active             Boolean  @default(true)
-  createdAt          DateTime @default(now())
-  updatedAt          DateTime @updatedAt
-}
-
-model TaxTransaction {
-  id            String   @id @default(uuid())
-  raffleId      String?
-  raffle        Raffle?  @relation(fields: [raffleId], references: [id], onDelete: SetNull)
-  winnerId      String?
-  taxableAmount Float
-  taxAmount     Float
-  taxRate       Float
-  paid          Boolean  @default(false)
-  createdAt     DateTime @default(now())
-
-  @@index([raffleId])
-}
-
-model PlatformFee {
-  id          String   @id @default(uuid())
-  raffleId    String
-  raffle      Raffle   @relation(fields: [raffleId], references: [id], onDelete: Cascade)
-  feeType     String   // COMMISSION | SERVICE_FEE
-  amount      Float
-  percentage  Float
-  createdAt   DateTime @default(now())
-
-  @@index([raffleId])
-}
-
-// ==========================================
-// 9. NOTIFICATIONS & AUDIT LOGS
-// ==========================================
-
-model Notification {
-  id        String   @id @default(uuid())
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  title     String
-  message   String
-  channel   String   @default("IN_APP") // SMS | EMAIL | IN_APP
-  read      Boolean  @default(false)
-  createdAt DateTime @default(now())
-
-  @@index([userId, read])
+model TwoPersonApproval {
+  id             String    @id @default(uuid())
+  operationType  String    // DRAW_EXECUTION, PRIZE_PAYOUT, RAFFLE_CANCELLATION, LARGE_REFUND, AGENT_FLOAT_ADJUST
+  entityId       String    // ID of raffle, cashout, or ticket
+  entityType     String    // RAFFLE, CASHOUT, AGENT
+  initiatedById  String
+  initiator      User      @relation("Initiator", fields: [initiatedById], references: [id], onDelete: Cascade)
+  approvedById   String?
+  approver       User?     @relation("Approver", fields: [approvedById], references: [id], onDelete: SetNull)
+  status         String    @default("PENDING") // PENDING, APPROVED, REJECTED
+  metadata       String?   // JSON string with operational details
+  requestedAt    DateTime  @default(now())
+  approvedAt     DateTime?
 }
 
 model AuditLog {
-  id          String      @id @default(uuid())
-  userId      String?
-  user        User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
-  action      AuditAction
-  entityType  String
-  entityId    String
+  id          String   @id @default(uuid())
+  actorId     String?
+  actorType   String   @default("SYSTEM") // ADMIN, SELLER, AGENT, SYSTEM, BUYER
+  action      String   // ADMIN_LOGIN, RAFFLE_CREATED, TICKET_ALLOCATED, DRAW_STARTED, DRAW_COMPLETED, PAYOUT_APPROVED...
+  entityType  String   // RAFFLE, TICKET, USER, CASHOUT, PAYMENT, LEDGER
+  entityId    String?
+  beforeState String?  // JSON snapshot before change
+  afterState  String?  // JSON snapshot after change
   ipAddress   String?
   userAgent   String?
-  changesJson String?
-  createdAt   DateTime    @default(now())
+  requestId   String?
+  createdAt   DateTime @default(now())
+}
 
-  @@index([userId])
-  @@index([action])
-  @@index([createdAt])
+// ====================================================
+// 7. FRAUD & RISK SCORING ENGINE (§17)
+// ====================================================
+
+model RiskEvent {
+  id              String   @id @default(uuid())
+  userId          String?
+  customerPhone   String?
+  transactionId   String?
+  purchaseOrderId String?
+  riskScore       Int      // 0-100 (0-30 LOW, 31-70 REVIEW, 71-100 BLOCK)
+  riskLevel       String   @default("LOW") // LOW, REVIEW, BLOCK
+  reasonCode      String   // HIGH_VELOCITY, MULTIPLE_CARDS_SAME_PHONE, RAPID_REFUNDS, SUSPICIOUS_IP
+  details         String?  // JSON payload
+  isResolved      Boolean  @default(false)
+  createdAt       DateTime @default(now())
+}
+
+// ====================================================
+// 8. WINNER REDEMPTION, RATINGS & PDPP COMPLIANCE
+// ====================================================
+
+model Redemption {
+  id                   String    @id @default(uuid())
+  raffleId             String    @unique
+  raffle               Raffle    @relation(fields: [raffleId], references: [id], onDelete: Cascade)
+  winnerUserId         String?
+  winnerPhone          String
+  choice               String    @default("PENDING_SELECTION") // PENDING_SELECTION, ITEM, CASH
+  claimQrHash          String    // Cryptographic hash of dynamic QR token
+  claimQrCode          String    @unique // Unique secure token embedded in QR
+  qrScannedTimestamp   DateTime?
+  autoReleaseDeadline  DateTime  // 7 days from draw completion
+  deliveryStatus       String    @default("PENDING_SELECTION") // PENDING_SELECTION, QR_GENERATED, VERIFIED_COMPLETE, AUTO_APPROVED, DISPUTED
+  disputeReason        String?
+  disputedAt           DateTime?
+  disputeResolvedAt    DateTime?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+}
+
+model Review {
+  id               String   @id @default(uuid())
+  raffleId         String
+  raffle           Raffle   @relation(fields: [raffleId], references: [id], onDelete: Cascade)
+  sellerId         String
+  seller           Seller   @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+  winnerPhone      String
+  rating           Int      // 1 to 5 stars
+  comment          String
+  isVerifiedWinner Boolean  @default(true)
+  createdAt        DateTime @default(now())
+}
+
+model DataSubjectRequest {
+  id              String    @id @default(uuid())
+  userId          String?
+  user            User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  phoneNumber     String
+  fullName        String?
+  requestType     String    // ACCESS, CORRECTION, DELETION, OBJECTION
+  status          String    @default("RECEIVED") // RECEIVED, IN_PROGRESS, COMPLETED, REJECTED
+  details         String
+  resolutionNotes String?
+  submittedAt     DateTime  @default(now())
+  resolvedAt      DateTime?
+}
+
+model Notification {
+  id            String    @id @default(uuid())
+  userId        String?
+  user          User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  customerPhone String
+  raffleId      String?
+  raffle        Raffle?   @relation(fields: [raffleId], references: [id], onDelete: SetNull)
+  title         String
+  titleAm       String?
+  message       String
+  messageAm     String?
+  type          String    @default("PRE_DRAW_ALERT") // PRE_DRAW_ALERT, WINNER_ANNOUNCEMENT, TICKET_MINTED, SYSTEM
+  isRead        Boolean   @default(false)
+  createdAt     DateTime  @default(now())
+}
+
+model USSDSession {
+  id          String   @id @default(uuid())
+  sessionId   String   @unique
+  phoneNumber String
+  currentMenu String   @default("MAIN")
+  sessionData String   @default("{}") // JSON string for state machine context
+  updatedAt   DateTime @updatedAt
+  createdAt   DateTime @default(now())
 }
