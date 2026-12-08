@@ -1,0 +1,12 @@
+{
+  "name": "@ethioluck/config",
+  "version": "0.1.0",
+  "private": true,
+  "main": "./tsconfig.base.json",
+  "exports": {
+    "./tsconfig.base.json": "./tsconfig.base.json",
+    "./tsconfig.next.json": "./tsconfig.next.json",
+    "./tsconfig.nest.json": "./tsconfig.nest.json",
+    "./tailwind.config.base.js": "./tailwind.config.base.js"
+  }
+}

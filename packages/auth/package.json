@@ -1,0 +1,19 @@
+{
+  "name": "@ethioluck/auth",
+  "version": "0.1.0",
+  "private": true,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsc --build",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "@ethioluck/types": "workspace:*"
+  },
+  "devDependencies": {
+    "@ethioluck/config": "workspace:*",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.3"
+  }
+}

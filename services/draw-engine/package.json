@@ -1,0 +1,24 @@
+{
+  "name": "@ethioluck/draw-engine",
+  "version": "0.1.0",
+  "private": true,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsc --build",
+    "dev": "ts-node src/index.ts",
+    "start": "node dist/index.js",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "@ethioluck/database": "workspace:*",
+    "@ethioluck/types": "workspace:*",
+    "@ethioluck/utils": "workspace:*"
+  },
+  "devDependencies": {
+    "@ethioluck/config": "workspace:*",
+    "@types/node": "^22.0.0",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.7.3"
+  }
+}

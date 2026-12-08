@@ -1,0 +1,689 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==========================================
+// ENUMS
+// ==========================================
+
+enum UserRole {
+  SUPER_ADMIN
+  ADMIN
+  FINANCE_ADMIN
+  KYC_ADMIN
+  DRAW_ADMIN
+  SELLER
+  BUYER
+  AGENT
+}
+
+enum KycStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+  EXPIRED
+}
+
+enum DocumentType {
+  NATIONAL_ID
+  PASSPORT
+  BUSINESS_LICENSE
+  TIN_CERTIFICATE
+  BUSINESS_REGISTRATION
+  FAYDA_ID
+}
+
+enum SellerStatus {
+  DRAFT
+  PENDING
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+  SUSPENDED
+}
+
+enum RaffleStatus {
+  DRAFT
+  SUBMITTED
+  UNDER_REVIEW
+  APPROVED
+  SCHEDULED
+  ACTIVE
+  PAUSED
+  SALES_CLOSED
+  DRAW_PENDING
+  DRAWING
+  COMPLETED
+  CANCELLED
+}
+
+enum PrizeType {
+  CASH
+  PHYSICAL_GOOD
+  VEHICLE
+  REAL_ESTATE
+  VOUCHER
+}
+
+enum TicketStatus {
+  AVAILABLE
+  RESERVED
+  SOLD
+  WINNER
+  CANCELLED
+  VOIDED
+}
+
+enum ReservationStatus {
+  PENDING
+  CONFIRMED
+  EXPIRED
+  RELEASED
+}
+
+enum PaymentStatus {
+  INITIATED
+  PENDING
+  SUCCESSFUL
+  FAILED
+  REFUNDED
+  SETTLED_PENDING_REFUND
+}
+
+enum PaymentProvider {
+  TELEBIRR
+  CBE_BIRR
+  CHAPA
+  BOA
+  FLUTTERWAVE
+  MOCK_SANDBOX
+}
+
+enum AccountType {
+  BANK_CASH
+  PAYMENT_CLEARING
+  CUSTOMER_REFUNDS_PAYABLE
+  SELLER_PAYABLE
+  PRIZE_POOL_PAYABLE
+  TAX_PAYABLE
+  PLATFORM_REVENUE
+  AGENT_COMMISSION_PAYABLE
+  USER_WALLET
+}
+
+enum DrawStatus {
+  SCHEDULED
+  COMMITTED
+  EXECUTED
+  VERIFIED
+  FAILED
+}
+
+enum ClaimStatus {
+  UNCLAIMED
+  PENDING_VERIFICATION
+  APPROVED
+  PAID_OUT
+  EXPIRED
+  REJECTED
+}
+
+enum PayoutStatus {
+  PENDING
+  PROCESSING
+  SUCCESSFUL
+  FAILED
+}
+
+enum AuditAction {
+  USER_LOGIN
+  KYC_SUBMITTED
+  KYC_VERIFIED
+  RAFFLE_CREATED
+  RAFFLE_UPDATED
+  RAFFLE_APPROVED
+  TICKET_RESERVED
+  TICKET_PURCHASED
+  TICKET_VOIDED
+  PAYMENT_INITIATED
+  PAYMENT_CONFIRMED
+  PAYMENT_REFUNDED
+  DRAW_COMMITTED
+  DRAW_EXECUTED
+  WINNER_DECLARED
+  PRIZE_CLAIMED
+  PAYOUT_PROCESSED
+  FEE_DEDUCTED
+  RECONCILIATION_RUN
+}
+
+// ==========================================
+// 1. USER & IDENTITY MODELS
+// ==========================================
+
+model User {
+  id           String    @id @default(uuid())
+  phone        String    @unique
+  email        String?   @unique
+  passwordHash String?
+  name         String?
+  role         UserRole  @default(BUYER)
+  isVerified   Boolean   @default(false)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  sellerProfile    SellerProfile?
+  kycVerifications KycVerification[]
+  agentProfile     Agent?
+  wallet           Wallet?
+  ledgerAccounts   LedgerAccount[]
+  tickets          Ticket[]
+  reservations     TicketReservation[]
+  payments         Payment[]
+  winners          Winner[]
+  notifications    Notification[]
+  auditLogs        AuditLog[]
+
+  @@index([phone])
+  @@index([email])
+  @@index([role])
+}
+
+model SellerProfile {
+  id           String       @id @default(uuid())
+  userId       String       @unique
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  businessName String
+  tinNumber    String       @unique
+  status       SellerStatus @default(DRAFT)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  business  Business?
+  documents SellerDocument[]
+  raffles   Raffle[]
+
+  @@index([userId])
+  @@index([status])
+}
+
+model Business {
+  id                 String        @id @default(uuid())
+  sellerProfileId    String        @unique
+  sellerProfile      SellerProfile @relation(fields: [sellerProfileId], references: [id], onDelete: Cascade)
+  companyName        String
+  registrationNumber String        @unique
+  address            String
+  city               String
+  subcity            String?
+  createdAt          DateTime      @default(now())
+}
+
+model SellerDocument {
+  id              String        @id @default(uuid())
+  sellerProfileId String
+  sellerProfile   SellerProfile @relation(fields: [sellerProfileId], references: [id], onDelete: Cascade)
+  type            DocumentType
+  fileUrl         String
+  status          KycStatus     @default(PENDING)
+  verifiedAt      DateTime?
+  createdAt       DateTime      @default(now())
+
+  @@index([sellerProfileId])
+}
+
+model KycVerification {
+  id               String       @id @default(uuid())
+  userId           String
+  user             User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  idNumber         String
+  idType           DocumentType
+  documentUrl      String
+  status           KycStatus    @default(PENDING)
+  rejectionReason  String?
+  verifiedByUserId String?
+  verifiedAt       DateTime?
+  createdAt        DateTime     @default(now())
+
+  @@index([userId])
+  @@index([status])
+}
+
+// ==========================================
+// 2. AGENTS & FIELD SALES
+// ==========================================
+
+model Agent {
+  id             String   @id @default(uuid())
+  userId         String   @unique
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agentCode      String   @unique
+  commissionRate Float    @default(0.05)
+  status         String   @default("ACTIVE")
+  createdAt      DateTime @default(now())
+
+  tickets           Ticket[]
+  agentTransactions AgentTransaction[]
+
+  @@index([userId])
+  @@index([agentCode])
+}
+
+model AgentTransaction {
+  id        String   @id @default(uuid())
+  agentId   String
+  agent     Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  amount    Float
+  type      String   // FLOAT_TOPUP | COMMISSION_EARNED | TICKET_SALE
+  reference String?
+  createdAt DateTime @default(now())
+
+  @@index([agentId])
+  @@index([createdAt])
+}
+
+// ==========================================
+// 3. RAFFLES, PRIZES & RULES
+// ==========================================
+
+model Raffle {
+  id                String       @id @default(uuid())
+  sellerProfileId   String
+  sellerProfile     SellerProfile @relation(fields: [sellerProfileId], references: [id], onDelete: Cascade)
+  title             String
+  slug              String       @unique
+  category          String?      @default("GENERAL")
+  description       String
+  ticketPrice       Float
+  totalTickets      Int
+  soldTickets       Int          @default(0)
+  maxTicketsPerUser Int          @default(100)
+  status            RaffleStatus @default(DRAFT)
+  startDate         DateTime
+  endDate           DateTime
+  drawDate          DateTime?
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+
+  prizes          RafflePrize[]
+  rules           RaffleRule[]
+  tickets         Ticket[]
+  reservations    TicketReservation[]
+  draws           Draw[]
+  taxTransactions TaxTransaction[]
+  platformFees    PlatformFee[]
+
+  @@index([sellerProfileId])
+  @@index([status])
+  @@index([startDate, endDate])
+}
+
+model RafflePrize {
+  id          String    @id @default(uuid())
+  raffleId    String
+  raffle      Raffle    @relation(fields: [raffleId], references: [id], onDelete: Cascade)
+  tier        Int       @default(1) // 1 = Grand Prize, 2 = Runner up, etc.
+  title       String
+  description String?
+  prizeType   PrizeType @default(CASH)
+  cashValue   Float
+  imageUrl    String?
+  createdAt   DateTime  @default(now())
+
+  winners Winner[]
+
+  @@index([raffleId, tier])
+}
+
+model RaffleRule {
+  id        String   @id @default(uuid())
+  raffleId  String
+  raffle    Raffle   @relation(fields: [raffleId], references: [id], onDelete: Cascade)
+  ruleKey   String
+  ruleValue String
+  createdAt DateTime @default(now())
+
+  @@index([raffleId])
+}
+
+// ==========================================
+// 4. TICKETS & RESERVATIONS
+// ==========================================
+
+model Ticket {
+  id                  String             @id @default(uuid())
+  raffleId            String
+  raffle              Raffle             @relation(fields: [raffleId], references: [id], onDelete: Cascade)
+  buyerId             String?
+  buyer               User?              @relation(fields: [buyerId], references: [id], onDelete: SetNull)
+  agentId             String?
+  agent               Agent?             @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  ticketNumber        String
+  price               Float
+  status              TicketStatus       @default(AVAILABLE)
+  reservedUntil       DateTime?
+  purchasedAt         DateTime?
+  voidReason          String?
+  voidedAt            DateTime?
+
+  winner              Winner?
+  ticketReservationId String?
+  reservation         TicketReservation? @relation(fields: [ticketReservationId], references: [id], onDelete: SetNull)
+
+  @@unique([raffleId, ticketNumber])
+  @@index([raffleId, status])
+  @@index([buyerId])
+  @@index([agentId])
+  @@index([reservedUntil])
+}
+
+model TicketReservation {
+  id            String            @id @default(uuid())
+  raffleId      String
+  raffle        Raffle            @relation(fields: [raffleId], references: [id], onDelete: Cascade)
+  userId        String
+  user          User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ticketNumbers String[]
+  ticketCount   Int
+  totalAmount   Float             @default(0.0)
+  status        ReservationStatus @default(PENDING)
+  expiresAt     DateTime
+  createdAt     DateTime          @default(now())
+
+  tickets  Ticket[]
+  payments Payment[]
+
+  @@index([raffleId, userId])
+  @@index([expiresAt, status])
+}
+
+// ==========================================
+// 5. PAYMENTS & FINANCIAL LEDGER
+// ==========================================
+
+model Payment {
+  id             String             @id @default(uuid())
+  userId         String
+  user           User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reservationId  String?
+  reservation    TicketReservation? @relation(fields: [reservationId], references: [id], onDelete: SetNull)
+  idempotencyKey String?            @unique
+  amount         Float
+  currency       String             @default("ETB")
+  provider       PaymentProvider
+  reference      String             @unique
+  status         PaymentStatus      @default(INITIATED)
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  attempts PaymentAttempt[]
+  webhooks PaymentWebhook[]
+
+  @@index([userId])
+  @@index([reservationId])
+  @@index([reference])
+  @@index([status])
+}
+
+model PaymentAttempt {
+  id            String        @id @default(uuid())
+  paymentId     String
+  payment       Payment       @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  providerTxRef String?
+  rawRequest    String?
+  rawResponse   String?
+  status        PaymentStatus
+  createdAt     DateTime      @default(now())
+
+  @@index([paymentId])
+}
+
+model PaymentWebhook {
+  id           String          @id @default(uuid())
+  paymentId    String?
+  payment      Payment?        @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  provider     PaymentProvider
+  eventPayload String
+  signature    String?
+  processed    Boolean         @default(false)
+  createdAt    DateTime        @default(now())
+
+  @@index([paymentId])
+  @@index([processed])
+}
+
+model Wallet {
+  id            String   @id @default(uuid())
+  userId        String   @unique
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  balance       Float    @default(0.0)
+  lockedBalance Float    @default(0.0)
+  currency      String   @default("ETB")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([userId])
+}
+
+model LedgerAccount {
+  id          String      @id @default(uuid())
+  userId      String?
+  user        User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  accountType AccountType
+  name        String
+  balance     Float       @default(0.0)
+  createdAt   DateTime    @default(now())
+
+  debitEntries  LedgerEntry[] @relation("DebitAccount")
+  creditEntries LedgerEntry[] @relation("CreditAccount")
+
+  @@index([accountType])
+  @@index([userId])
+}
+
+model LedgerEntry {
+  id              String        @id @default(uuid())
+  debitAccountId  String
+  debitAccount    LedgerAccount @relation("DebitAccount", fields: [debitAccountId], references: [id])
+  creditAccountId String
+  creditAccount   LedgerAccount @relation("CreditAccount", fields: [creditAccountId], references: [id])
+  amount          Float
+  description     String
+  referenceId     String?
+  createdAt       DateTime      @default(now())
+
+  @@index([debitAccountId])
+  @@index([creditAccountId])
+  @@index([createdAt])
+}
+
+// ==========================================
+// 6. DRAW ENGINE & PROVABLE FAIRNESS
+// ==========================================
+
+model Draw {
+  id            String     @id @default(uuid())
+  raffleId      String
+  raffle        Raffle     @relation(fields: [raffleId], references: [id], onDelete: Cascade)
+  status        DrawStatus @default(SCHEDULED)
+  scheduledTime DateTime
+  executedTime  DateTime?
+  createdAt     DateTime   @default(now())
+
+  snapshot   DrawSnapshot?
+  commitment DrawCommitment?
+  result     DrawResult?
+  winners    Winner[]
+
+  @@index([raffleId])
+  @@index([status])
+}
+
+model DrawSnapshot {
+  id                   String   @id @default(uuid())
+  drawId               String   @unique
+  draw                 Draw     @relation(fields: [drawId], references: [id], onDelete: Cascade)
+  eligibleTicketCount Int
+  ticketsMerkleRoot    String
+  snapshotHash         String
+  createdAt            DateTime @default(now())
+}
+
+model DrawCommitment {
+  id             String   @id @default(uuid())
+  drawId         String   @unique
+  draw           Draw     @relation(fields: [drawId], references: [id], onDelete: Cascade)
+  secretSeedHash String
+  blockHash      String
+  timestamp      DateTime @default(now())
+  createdAt      DateTime @default(now())
+}
+
+model DrawResult {
+  id                 String   @id @default(uuid())
+  drawId             String   @unique
+  draw               Draw     @relation(fields: [drawId], references: [id], onDelete: Cascade)
+  revealedSeed       String
+  winningNumbersJson String
+  proofHash          String
+  verified           Boolean  @default(false)
+  createdAt          DateTime @default(now())
+}
+
+// ==========================================
+// 7. WINNERS, CLAIMS & PAYOUTS
+// ==========================================
+
+model Winner {
+  id        String      @id @default(uuid())
+  drawId    String
+  draw      Draw        @relation(fields: [drawId], references: [id], onDelete: Cascade)
+  ticketId  String      @unique
+  ticket    Ticket      @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  prizeId   String
+  prize     RafflePrize @relation(fields: [prizeId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  rank      Int         @default(1)
+  createdAt DateTime    @default(now())
+
+  claim PrizeClaim?
+
+  @@index([drawId])
+  @@index([userId])
+}
+
+model PrizeClaim {
+  id         String      @id @default(uuid())
+  winnerId   String      @unique
+  winner     Winner      @relation(fields: [winnerId], references: [id], onDelete: Cascade)
+  claimCode  String      @unique
+  status     ClaimStatus @default(UNCLAIMED)
+  claimedAt  DateTime?
+  expiresAt  DateTime
+  createdAt  DateTime    @default(now())
+
+  payout PrizePayout?
+
+  @@index([claimCode])
+  @@index([status])
+}
+
+model PrizePayout {
+  id            String       @id @default(uuid())
+  prizeClaimId  String       @unique
+  prizeClaim    PrizeClaim   @relation(fields: [prizeClaimId], references: [id], onDelete: Cascade)
+  grossAmount   Float
+  taxDeducted   Float        @default(0.0)
+  netAmount     Float
+  payoutMethod  String
+  status        PayoutStatus @default(PENDING)
+  processedAt   DateTime?
+  createdAt     DateTime     @default(now())
+
+  @@index([status])
+}
+
+// ==========================================
+// 8. TAXATION & PLATFORM FEES
+// ==========================================
+
+model TaxConfiguration {
+  id                 String   @id @default(uuid())
+  name               String
+  vatEnabled         Boolean  @default(true)
+  ratePercent        Float    @default(15.0) // 15% Ethiopian VAT / Tax Rate
+  isThresholdActive Boolean  @default(true)
+  thresholdAmount    Float    @default(1000.0) // 1,000 ETB minimum threshold
+  feeMode            String   @default("PERCENTAGE") // PERCENTAGE | FIXED_PER_TICKET
+  platformFeePercent Float    @default(5.0) // 5% default
+  fixedFeePerTicket  Float    @default(10.0) // 10 ETB per ticket option
+  active             Boolean  @default(true)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+}
+
+model TaxTransaction {
+  id            String   @id @default(uuid())
+  raffleId      String?
+  raffle        Raffle?  @relation(fields: [raffleId], references: [id], onDelete: SetNull)
+  winnerId      String?
+  taxableAmount Float
+  taxAmount     Float
+  taxRate       Float
+  paid          Boolean  @default(false)
+  createdAt     DateTime @default(now())
+
+  @@index([raffleId])
+}
+
+model PlatformFee {
+  id          String   @id @default(uuid())
+  raffleId    String
+  raffle      Raffle   @relation(fields: [raffleId], references: [id], onDelete: Cascade)
+  feeType     String   // COMMISSION | SERVICE_FEE
+  amount      Float
+  percentage  Float
+  createdAt   DateTime @default(now())
+
+  @@index([raffleId])
+}
+
+// ==========================================
+// 9. NOTIFICATIONS & AUDIT LOGS
+// ==========================================
+
+model Notification {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  message   String
+  channel   String   @default("IN_APP") // SMS | EMAIL | IN_APP
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([userId, read])
+}
+
+model AuditLog {
+  id          String      @id @default(uuid())
+  userId      String?
+  user        User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action      AuditAction
+  entityType  String
+  entityId    String
+  ipAddress   String?
+  userAgent   String?
+  changesJson String?
+  createdAt   DateTime    @default(now())
+
+  @@index([userId])
+  @@index([action])
+  @@index([createdAt])
+}

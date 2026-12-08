@@ -1,0 +1,15 @@
+{
+  "extends": "@ethioluck/config/tsconfig.nest.json",
+  "compilerOptions": {
+    "module": "commonjs",
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "noEmit": false,
+    "paths": {
+      "@ethioluck/draw-engine": ["../../services/draw-engine/dist/index.d.ts"]
+    }
+  },
+  "include": ["src/**/*"]
+}
