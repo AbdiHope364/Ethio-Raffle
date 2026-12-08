@@ -9,8 +9,8 @@
     "lint": "next lint"
   },
   "dependencies": {
-    "@raffle/database": "*",
-    "@raffle/shared": "*",
+    "@raffle/database": "workspace:*",
+    "@raffle/shared": "workspace:*",
     "canvas-confetti": "^1.9.4",
     "clsx": "^2.1.1",
     "lucide-react": "^0.468.0",
