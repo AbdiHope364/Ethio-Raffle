@@ -1,5 +1,5 @@
 {
-  "name": "@ethioluck/draw-engine",
+  "name": "@raffle/draw-engine",
   "version": "0.1.0",
   "private": true,
   "main": "./dist/index.js",
@@ -11,12 +11,12 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@ethioluck/database": "workspace:*",
-    "@ethioluck/types": "workspace:*",
-    "@ethioluck/utils": "workspace:*"
+    "@raffle/database": "workspace:*",
+    "@raffle/types": "workspace:*",
+    "@raffle/utils": "workspace:*"
   },
   "devDependencies": {
-    "@ethioluck/config": "workspace:*",
+    "@raffle/config": "workspace:*",
     "@types/node": "^22.0.0",
     "ts-node": "^10.9.2",
     "typescript": "^5.7.3"

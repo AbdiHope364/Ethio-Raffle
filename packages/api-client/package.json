@@ -1,5 +1,5 @@
 {
-  "name": "@ethioluck/api-client",
+  "name": "@raffle/api-client",
   "version": "0.1.0",
   "private": true,
   "main": "./src/index.ts",
@@ -18,10 +18,10 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@ethioluck/types": "workspace:*"
+    "@raffle/types": "workspace:*"
   },
   "devDependencies": {
-    "@ethioluck/config": "workspace:*",
+    "@raffle/config": "workspace:*",
     "@types/node": "^22.0.0",
     "typescript": "^5.7.3"
   }

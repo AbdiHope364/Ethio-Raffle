@@ -1,5 +1,5 @@
 {
-  "name": "@ethioluck/ui",
+  "name": "@raffle/ui",
   "version": "0.1.0",
   "private": true,
   "main": "./src/index.ts",
@@ -22,7 +22,7 @@
     "react-dom": "^18.0.0 || ^19.0.0"
   },
   "devDependencies": {
-    "@ethioluck/config": "workspace:*",
+    "@raffle/config": "workspace:*",
     "@types/react": "^19.0.0",
     "autoprefixer": "^10.4.20",
     "postcss": "^8.5.1",
