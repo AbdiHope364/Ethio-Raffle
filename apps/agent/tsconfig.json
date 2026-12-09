@@ -1,5 +1,5 @@
 {
-  "extends": "@ethioluck/config/tsconfig.next.json",
+  "extends": "@raffle/config/tsconfig.next.json",
   "compilerOptions": {
     "noEmit": true,
     "paths": {
