@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Header, Button } from '@ethioluck/ui';
+import { Header, Button } from '@raffle/ui';
 
 interface FAQItem {
   question: string;

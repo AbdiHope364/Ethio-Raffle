@@ -1,6 +1,6 @@
 import './globals.css';
 import React from 'react';
-import { ThemeProvider } from '@ethioluck/ui';
+import { ThemeProvider } from '@raffle/ui';
 
 export const metadata = {
   title: 'EthioLuck — Ethiopia’s Premier Provably Fair Digital Raffle Marketplace',

@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Header } from '@ethioluck/ui';
+import { Header } from '@raffle/ui';
 
 export default function PrivacyPolicyPage() {
   return (

@@ -2,8 +2,8 @@
 
 import React, { useState, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
-import { formatETB } from '@ethioluck/utils';
-import { Header } from '@ethioluck/ui';
+import { formatETB } from '@raffle/utils';
+import { Header } from '@raffle/ui';
 
 interface RaffleItem {
   id: string;

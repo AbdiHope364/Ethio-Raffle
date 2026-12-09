@@ -1,6 +1,6 @@
 import React from 'react';
 import Link from 'next/link';
-import { Header, Button } from '@ethioluck/ui';
+import { Header, Button } from '@raffle/ui';
 
 export default function NotFound() {
   return (

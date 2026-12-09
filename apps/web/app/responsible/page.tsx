@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Header, Button, PhoneInput } from '@ethioluck/ui';
+import { Header, Button, PhoneInput } from '@raffle/ui';
 
 export default function ResponsibleGamingPage() {
   const [phoneToExclude, setPhoneToExclude] = useState('911234567');

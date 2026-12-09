@@ -10,8 +10,8 @@ import {
   PhoneInput,
   QuickPurchaseDrawer,
   TicketStatus,
-} from '@ethioluck/ui';
-import { formatETB } from '@ethioluck/utils';
+} from '@raffle/ui';
+import { formatETB } from '@raffle/utils';
 
 export default function DesignSystemShowcasePage() {
   // Ticket Cell interactive test state

@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Header, Button, PhoneInput } from '@ethioluck/ui';
+import { Header, Button, PhoneInput } from '@raffle/ui';
 
 export default function LoginPage() {
   const router = useRouter();

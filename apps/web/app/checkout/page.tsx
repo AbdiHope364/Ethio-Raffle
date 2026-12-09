@@ -2,8 +2,8 @@
 
 import React, { useState, useEffect, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
-import { formatETB, formatEthiopianPhone, calculateVAT } from '@ethioluck/utils';
-import { Header, QRCode, PhoneInput, Button } from '@ethioluck/ui';
+import { formatETB, formatEthiopianPhone, calculateVAT } from '@raffle/utils';
+import { Header, QRCode, PhoneInput, Button } from '@raffle/ui';
 
 export type PaymentProviderType = 'TELEBIRR' | 'CBE_BIRR' | 'CHAPA' | 'BOA' | 'WALLET';
 

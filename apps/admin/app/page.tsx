@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Header, Button, RaffleProgressBar } from '@ethioluck/ui';
-import { formatETB } from '@ethioluck/utils';
+import { Header, Button, RaffleProgressBar } from '@raffle/ui';
+import { formatETB } from '@raffle/utils';
 
 interface AdminRaffle {
   id: string;

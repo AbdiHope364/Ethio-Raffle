@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Header, Button, PhoneInput, QRCode } from '@ethioluck/ui';
-import { formatETB } from '@ethioluck/utils';
+import { Header, Button, PhoneInput, QRCode } from '@raffle/ui';
+import { formatETB } from '@raffle/utils';
 
 interface RaffleOption {
   id: string;

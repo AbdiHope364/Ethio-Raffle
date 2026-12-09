@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { formatETB, formatEthiopianPhone } from '@ethioluck/utils';
+import { formatETB, formatEthiopianPhone } from '@raffle/utils';
 
 export interface TicketCheckoutModalProps {
   isOpen: boolean;

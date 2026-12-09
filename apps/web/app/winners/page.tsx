@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Header, Button } from '@ethioluck/ui';
-import { formatETB } from '@ethioluck/utils';
+import { Header, Button } from '@raffle/ui';
+import { formatETB } from '@raffle/utils';
 
 interface WinnerRecord {
   id: string;
