@@ -91,18 +91,18 @@ export async function GET() {
     });
 
     let totalGrossRevenue = 0;
-    transactions.forEach((tx) => {
+    transactions.forEach((tx: { status: string; amount: number }) => {
       if (tx.status === "SUCCESS") totalGrossRevenue += tx.amount;
     });
 
     let totalGovVatAccrued = 0;
-    taxLedgers.forEach((tl) => {
+    taxLedgers.forEach((tl: { vatAmount: number }) => {
       totalGovVatAccrued += tl.vatAmount;
     });
 
     let totalSellerEscrowLocked = 0;
     let totalSellerPayoutAvailable = 0;
-    sellers.forEach((s) => {
+    sellers.forEach((s: { escrowBalance: number; payoutBalance: number }) => {
       totalSellerEscrowLocked += s.escrowBalance;
       totalSellerPayoutAvailable += s.payoutBalance;
     });
@@ -117,7 +117,7 @@ export async function GET() {
         totalGovVatAccrued,
         totalSellerEscrowLocked,
         totalSellerPayoutAvailable,
-        totalFloatInCirculation: agents.reduce((acc, a) => acc + a.floatBalance, 0),
+        totalFloatInCirculation: agents.reduce((acc: number, a: { floatBalance: number }) => acc + a.floatBalance, 0),
       },
       ledgerAccounts,
       ledgerTransactions,
