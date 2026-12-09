@@ -6,7 +6,7 @@
 FROM node:20-alpine AS base
 WORKDIR /app
 RUN apk add --no-cache libc6-compat openssl
-RUN npm install -g turbo
+RUN npm install -g turbo pnpm
 
 # 2. Prune Workspace
 FROM base AS pruner
@@ -20,8 +20,8 @@ WORKDIR /app
 
 # Copy lockfile and package manifests
 COPY --from=pruner /app/out/json/ .
-COPY --from=pruner /app/out/package-lock.json ./package-lock.json
-RUN npm ci
+COPY --from=pruner /app/out/pnpm-lock.yaml ./pnpm-lock.yaml
+RUN pnpm install --no-frozen-lockfile
 
 # Copy full source and generate Prisma client
 COPY --from=pruner /app/out/full/ .
@@ -30,8 +30,8 @@ COPY tsconfig.json turbo.json ./
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV NODE_ENV=production
 
-RUN npm run db:generate
-RUN npm run build
+RUN pnpm run db:generate
+RUN pnpm run build
 
 # 4. Production Runner (Web Application - Port 3000)
 FROM node:20-alpine AS runner-web
@@ -52,5 +52,5 @@ COPY --from=builder /app/packages ./packages
 USER nextjs
 EXPOSE 3000
 
-CMD ["npm", "--workspace=@raffle/web", "run", "start"]
+CMD ["pnpm", "--filter", "@raffle/web", "run", "start"]
 
