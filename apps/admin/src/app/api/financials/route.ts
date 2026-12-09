@@ -84,7 +84,7 @@ export async function GET() {
     let totalLiabilities = 0;
     let totalRevenue = 0;
 
-    ledgerAccounts.forEach((acc) => {
+    ledgerAccounts.forEach((acc: { type: string; balance: number }) => {
       if (acc.type === "ASSET") totalAssets += acc.balance;
       if (acc.type === "LIABILITY") totalLiabilities += acc.balance;
       if (acc.type === "REVENUE" || acc.type === "EQUITY") totalRevenue += acc.balance;
