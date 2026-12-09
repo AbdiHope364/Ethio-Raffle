@@ -1,5 +1,5 @@
 {
-  "extends": "@ethioluck/config/tsconfig.nest.json",
+  "extends": "@raffle/config/tsconfig.nest.json",
   "compilerOptions": {
     "module": "commonjs",
     "experimentalDecorators": true,
@@ -8,8 +8,15 @@
     "rootDir": "./src",
     "noEmit": false,
     "paths": {
-      "@ethioluck/draw-engine": ["../../services/draw-engine/dist/index.d.ts"]
-    }
+      "@raffle/draw-engine": [
+        "../../services/draw-engine/dist/index.d.ts"
+      ]
+    },
+    "types": [
+      "node"
+    ]
   },
-  "include": ["src/**/*"]
+  "include": [
+    "src/**/*"
+  ]
 }
