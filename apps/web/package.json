@@ -19,7 +19,8 @@
     "react-dom": "^18.3.1",
     "tailwind-merge": "^2.5.5",
     "@raffle/ui": "workspace:*",
-    "@raffle/utils": "workspace:*"
+    "@raffle/utils": "workspace:*",
+    "@raffle/config": "workspace:*"
   },
   "devDependencies": {
     "@types/canvas-confetti": "^1.9.0",

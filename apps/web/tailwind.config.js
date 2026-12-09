@@ -1,4 +1,4 @@
-const baseConfig = require('@ethioluck/config/tailwind.config.base.js');
+const baseConfig = require('@raffle/config/tailwind.config.base.js');
 
 /** @type {import('tailwindcss').Config} */
 module.exports = {
