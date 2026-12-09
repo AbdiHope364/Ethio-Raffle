@@ -1,8 +1,11 @@
 {
   "compilerOptions": {
     "target": "ES2022",
-    "lib": ["dom", "dom.iterable", "esnext"],
-    "types": ["node"],
+    "lib": [
+      "dom",
+      "dom.iterable",
+      "esnext"
+    ],
     "allowJs": true,
     "skipLibCheck": true,
     "strict": true,
@@ -14,9 +17,16 @@
     "isolatedModules": true,
     "jsx": "preserve",
     "paths": {
-      "@raffle/database": ["./packages/database/src/index.ts"],
-      "@raffle/shared": ["./packages/shared/src/index.ts"],
-      "@/*": ["./apps/web/src/*", "./apps/admin/src/*"]
+      "@raffle/database": [
+        "./packages/database/src/index.ts"
+      ],
+      "@raffle/shared": [
+        "./packages/shared/src/index.ts"
+      ],
+      "@/*": [
+        "./apps/web/src/*",
+        "./apps/admin/src/*"
+      ]
     }
   },
   "include": [
@@ -28,5 +38,10 @@
     "packages/**/*.tsx",
     "scripts/**/*.ts"
   ],
-  "exclude": ["node_modules", "**/node_modules", "dist", "**/.next"]
+  "exclude": [
+    "node_modules",
+    "**/node_modules",
+    "dist",
+    "**/.next"
+  ]
 }
