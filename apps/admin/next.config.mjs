@@ -1,7 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
-  transpilePackages: ["@raffle/database", "@raffle/shared"],
+  transpilePackages: ["@raffle/ui", "@raffle/utils", "@raffle/types", "@raffle/api-client"],
   output: process.env.NEXT_OUTPUT_STANDALONE === "true" ? "standalone" : undefined,
   images: {
     remotePatterns: [
