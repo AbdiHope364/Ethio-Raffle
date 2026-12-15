@@ -4,8 +4,8 @@
   "private": true,
   "scripts": {
     "build": "tsc --build",
-    "dev": "ts-node src/main.ts",
-    "start": "node dist/main.js",
+    "dev": "node --env-file=../../.env -r ts-node/register src/main.ts",
+    "start": "node --env-file-if-exists=../../.env dist/main.js",
     "lint": "tsc --noEmit"
   },
   "dependencies": {

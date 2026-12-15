@@ -11,7 +11,10 @@
       "@raffle/draw-engine": [
         "../../services/draw-engine/dist/index.d.ts"
       ]
-    }
+    },
+    "types": [
+      "node"
+    ]
   },
   "include": [
     "src/**/*"

@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { UserRole, Permission, JwtPayload } from '@ethioluck/types';
+import { UserRole, Permission, JwtPayload } from '@raffle/types';
 
 // ==========================================
 // 1. ROLE TO PERMISSION MAPPINGS
@@ -109,9 +109,19 @@ function base64UrlDecode(str: string): string {
   return Buffer.from(base64, 'base64').toString('utf-8');
 }
 
+function getJwtSecret(): string {
+  const secret = process.env.JWT_SECRET;
+
+  if (!secret || secret.length < 32) {
+    throw new Error('JWT_SECRET must be configured with at least 32 characters');
+  }
+
+  return secret;
+}
+
 export function signJwtToken(
   payload: Omit<JwtPayload, 'iat' | 'exp'>,
-  secret: string = process.env.JWT_SECRET || 'ethioluck-super-secret-jwt-key-2026',
+  secret: string = getJwtSecret(),
   expiresInSeconds: number = 86400 // 24 hours
 ): string {
   const header = { alg: 'HS256', typ: 'JWT' };
@@ -137,30 +147,94 @@ export function signJwtToken(
 
 export function verifyJwtToken(
   token: string,
-  secret: string = process.env.JWT_SECRET || 'ethioluck-super-secret-jwt-key-2026'
+  secret: string = getJwtSecret()
 ): JwtPayload {
+  if (!token || typeof token !== 'string') {
+    throw new Error('Invalid JWT token');
+  }
+
   const parts = token.split('.');
-  if (parts.length !== 3) {
+  if (parts.length !== 3 || parts.some((part) => !part)) {
     throw new Error('Invalid JWT format');
   }
 
   const [encodedHeader, encodedPayload, encodedSignature] = parts;
-  const dataToSign = `${encodedHeader}.${encodedPayload}`;
 
-  const expectedSignature = base64UrlEncode(
-    crypto.createHmac('sha256', secret).update(dataToSign).digest()
-  );
+  let header: { alg?: string; typ?: string };
+  let payload: JwtPayload;
 
-  if (encodedSignature !== expectedSignature) {
+  try {
+    header = JSON.parse(base64UrlDecode(encodedHeader));
+    payload = JSON.parse(base64UrlDecode(encodedPayload));
+  } catch {
+    throw new Error('Invalid JWT encoding');
+  }
+
+  if (!header || header.alg !== 'HS256' || header.typ !== 'JWT') {
+    throw new Error('Unsupported JWT header');
+  }
+
+  const expectedSignature = crypto
+    .createHmac('sha256', secret)
+    .update(`${encodedHeader}.${encodedPayload}`)
+    .digest();
+
+  let actualSignature: Buffer;
+
+  try {
+    actualSignature = Buffer.from(
+      encodedSignature.replace(/-/g, '+').replace(/_/g, '/'),
+      'base64'
+    );
+  } catch {
+    throw new Error('Invalid JWT signature encoding');
+  }
+
+  if (
+    actualSignature.length !== expectedSignature.length ||
+    !crypto.timingSafeEqual(actualSignature, expectedSignature)
+  ) {
     throw new Error('Invalid JWT signature');
   }
 
-  const payloadStr = base64UrlDecode(encodedPayload);
-  const payload: JwtPayload = JSON.parse(payloadStr);
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new Error('Invalid JWT payload');
+  }
+
+  if (
+    typeof payload.sub !== 'string' ||
+    !payload.sub.trim() ||
+    typeof payload.phone !== 'string' ||
+    !payload.phone.trim()
+  ) {
+    throw new Error('Invalid JWT identity claims');
+  }
+
+  const validRoles = Object.values(UserRole);
+  if (!validRoles.includes(payload.role)) {
+    throw new Error('Invalid JWT role');
+  }
 
   const now = Math.floor(Date.now() / 1000);
-  if (payload.exp && payload.exp < now) {
+
+  if (!Number.isInteger(payload.iat) || !Number.isInteger(payload.exp)) {
+    throw new Error('JWT issued-at and expiration claims are required');
+  }
+
+  if (payload.iat! > now + 60) {
+    throw new Error('JWT issued in the future');
+  }
+
+  if (payload.exp! <= now) {
     throw new Error('JWT token has expired');
+  }
+
+  if (payload.exp! <= payload.iat!) {
+    throw new Error('Invalid JWT expiration interval');
+  }
+
+  if (payload.exp! - payload.iat! > 86400) {
+    throw new Error('JWT lifetime exceeds the permitted maximum');
   }
 
   return payload;
