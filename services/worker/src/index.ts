@@ -1,25 +1,44 @@
-import { prisma } from '@ethioluck/database';
-import { ReservationStatus } from '@ethioluck/types';
-import { sleep } from '@ethioluck/utils';
+import { prisma } from '@raffle/database';
+import { sleep } from '@raffle/utils';
 
 async function sweepExpiredReservations() {
   try {
     const now = new Date();
-    const expired = await prisma.ticketReservation.updateMany({
+
+    const expiredOrders = await prisma.purchaseOrder.findMany({
       where: {
-        status: ReservationStatus.PENDING as any,
-        expiresAt: { lte: now },
+        status: 'PENDING',
+        expiresAt: { lt: now },
       },
-      data: {
-        status: ReservationStatus.EXPIRED as any,
-      },
+      select: { id: true },
     });
 
-    if (expired.count > 0) {
-      console.log(`[Worker Janitor] Released ${expired.count} expired ticket reservation(s) back to active available pool.`);
-    }
+    if (expiredOrders.length === 0) return;
+
+    const orderIds = expiredOrders.map((order) => order.id);
+
+    await prisma.$transaction([
+      prisma.purchaseOrder.updateMany({
+        where: {
+          id: { in: orderIds },
+          status: 'PENDING',
+          expiresAt: { lt: now },
+        },
+        data: { status: 'EXPIRED' },
+      }),
+      prisma.paymentAttempt.updateMany({
+        where: {
+          purchaseOrderId: { in: orderIds },
+          status: 'PENDING',
+        },
+        data: { status: 'FAILED' },
+      }),
+    ]);
+
+    console.log(
+      `[Worker Janitor] Processed ${expiredOrders.length} expired order(s).`
+    );
   } catch (err: any) {
-    // Database might be connecting or migrating during bootstrap
     if (!err.message?.includes("Can't reach database server")) {
       console.error('[Worker Janitor Error]:', err.message);
     }
@@ -32,11 +51,12 @@ async function startWorker() {
 
   while (true) {
     ticks++;
-    // Run expiration cleanup every 5 seconds (2.5 ticks)
     await sweepExpiredReservations();
 
     if (ticks % 30 === 0) {
-      console.log(`[Worker Service] Background jobs heartbeat (${ticks} ticks). Everything healthy.`);
+      console.log(
+        `[Worker Service] Background jobs heartbeat (${ticks} ticks).`
+      );
     }
 
     await sleep(5000);

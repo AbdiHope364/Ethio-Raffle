@@ -4,7 +4,13 @@ const path = require('path');
 const nextConfig = {
   reactStrictMode: true,
   outputFileTracingRoot: path.join(__dirname, '../../'),
-  transpilePackages: ['@ethioluck/ui', '@ethioluck/utils', '@ethioluck/types', '@ethioluck/api-client'],
+  ...(process.env.VERCEL ? { basePath: '/agent' } : {}),
+  transpilePackages: [
+    '@raffle/ui',
+    '@raffle/utils',
+    '@raffle/types',
+    '@raffle/api-client',
+  ],
 };
 
 module.exports = nextConfig;
