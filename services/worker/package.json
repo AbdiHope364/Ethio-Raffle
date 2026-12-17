@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@raffle/database": "workspace:*",
+    "@raffle/shared": "workspace:^",
     "@raffle/types": "workspace:*",
     "@raffle/utils": "workspace:*"
   },
