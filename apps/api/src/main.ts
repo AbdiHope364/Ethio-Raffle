@@ -12,6 +12,11 @@ async function bootstrap() {
   app.useGlobalPipes(new CustomValidationPipe());
 
   // CORS Security Configuration
+  const extraOrigins = (process.env.CORS_ORIGIN || '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+
   app.enableCors({
     origin: [
       'https://ethioluck.et',
@@ -21,6 +26,7 @@ async function bootstrap() {
       'http://localhost:3000',
       'http://localhost:3001',
       'http://localhost:3002',
+      ...extraOrigins,
     ],
     credentials: true,
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',

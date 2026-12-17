@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import * as crypto from 'crypto';
-import { PaymentStatus } from '@ethioluck/types';
+import { PaymentStatus } from '@raffle/types';
 import {
   IPaymentProvider,
   PaymentInitParams,

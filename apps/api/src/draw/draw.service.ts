@@ -5,31 +5,16 @@ import {
   ConflictException,
 } from '@nestjs/common';
 import * as crypto from 'crypto';
-import { prisma } from '@ethioluck/database';
-import { DrawStatus, AuditAction, ClaimStatus, RaffleStatus } from '@ethioluck/types';
-import { ProvablyFairDrawEngine, MerkleTree } from '@ethioluck/draw-engine';
-import { LedgerService } from '../ledger/ledger.service';
+import { prisma } from '@raffle/database';
+import { AuditAction, RaffleStatus } from '@raffle/types';
+import { ProvablyFairDrawEngine, MerkleTree } from '@raffle/draw-engine';
 import { CreateDrawDto } from './dto/create-draw.dto';
-
-// In-memory store for secret seed before reveal execution (and stored in database on result)
-const SECRET_SEED_STORE = new Map<string, string>();
-
-function generateClaimCode(): string {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let code = 'CLM-';
-  for (let i = 0; i < 8; i++) {
-    if (i === 4) code += '-';
-    code += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
-  return code;
-}
 
 @Injectable()
 export class DrawService {
-  constructor(private readonly ledgerService: LedgerService) {}
-
   /**
-   * 1. Create Draw & Publish Secret Seed SHA256 Commitment BEFORE Draw
+   * Publish the commitment before executing the draw.
+   * The secret seed is stored internally and is not returned publicly.
    */
   async createDrawCommitment(dto: CreateDrawDto) {
     const raffle = await prisma.raffle.findUnique({
@@ -40,356 +25,346 @@ export class DrawService {
       throw new NotFoundException('Raffle not found');
     }
 
-    const existingDraw = await prisma.draw.findFirst({
-      where: {
-        raffleId: dto.raffleId,
-        status: { in: ['SCHEDULED' as any, 'COMMITTED' as any, 'EXECUTED' as any] },
-      },
-    });
-
-    if (existingDraw && existingDraw.status === ('EXECUTED' as any)) {
-      throw new ConflictException('A completed draw already exists for this raffle');
+    if (raffle.commitHash || raffle.drawnAt) {
+      throw new ConflictException('A draw commitment already exists for this raffle');
     }
 
-    const commitmentPayload = ProvablyFairDrawEngine.generateCommitment(dto.blockHash);
+    const commitment = ProvablyFairDrawEngine.generateCommitment(dto.blockHash);
 
-    const draw = await prisma.draw.create({
+    const updated = await prisma.raffle.update({
+      where: { id: raffle.id },
       data: {
-        raffleId: dto.raffleId,
-        status: DrawStatus.SCHEDULED as any,
-        scheduledTime: new Date(dto.scheduledTime),
+        commitHash: commitment.secretSeedHash,
+        secretSeed: commitment.secretSeed,
+        publicEntropy: commitment.blockHash,
+        drawScheduledTime: new Date(dto.scheduledTime),
+        status: RaffleStatus.DRAW_PENDING,
       },
     });
-
-    await prisma.drawCommitment.create({
-      data: {
-        drawId: draw.id,
-        secretSeedHash: commitmentPayload.secretSeedHash,
-        blockHash: commitmentPayload.blockHash,
-      },
-    });
-
-    SECRET_SEED_STORE.set(draw.id, commitmentPayload.secretSeed);
 
     return {
-      drawId: draw.id,
-      raffleId: raffle.id,
-      raffleTitle: raffle.title,
-      scheduledTime: draw.scheduledTime,
-      status: draw.status,
-      secretSeedHash: commitmentPayload.secretSeedHash,
-      blockHash: commitmentPayload.blockHash,
+      drawId: updated.id,
+      raffleId: updated.id,
+      raffleTitle: updated.title,
+      scheduledTime: updated.drawScheduledTime,
+      status: updated.status,
+      secretSeedHash: commitment.secretSeedHash,
+      blockHash: commitment.blockHash,
     };
   }
 
   /**
-   * 2. Take Ticket Merkle Tree Snapshot upon Sales Closure
+   * Freeze the eligible ticket universe before the draw.
+   * The route's drawId parameter is the raffle ID.
    */
   async takeTicketSnapshot(drawId: string) {
-    const draw = await prisma.draw.findUnique({
+    const raffle = await prisma.raffle.findUnique({
       where: { id: drawId },
-      include: { raffle: true },
+      include: { drawSnapshot: true },
     });
 
-    if (!draw) {
-      throw new NotFoundException('Draw not found');
+    if (!raffle) {
+      throw new NotFoundException('Raffle not found');
     }
 
-    const soldTickets = await prisma.ticket.findMany({
-      where: {
-        raffleId: draw.raffleId,
-        status: 'SOLD' as any,
-      },
+    if (!raffle.commitHash || !raffle.secretSeed || !raffle.publicEntropy) {
+      throw new BadRequestException('Publish the draw commitment before taking a snapshot');
+    }
+
+    if (raffle.drawSnapshot) {
+      throw new ConflictException('An immutable ticket snapshot already exists');
+    }
+
+    const tickets = await prisma.ticket.findMany({
+      where: { raffleId: raffle.id, status: 'CONFIRMED' },
       orderBy: { ticketNumber: 'asc' },
     });
 
-    if (soldTickets.length === 0) {
-      throw new BadRequestException('Cannot take snapshot: No sold tickets found for this raffle');
+    if (tickets.length === 0) {
+      throw new BadRequestException('Cannot take snapshot: no confirmed tickets found');
     }
 
-    const ticketNumbers = soldTickets.map((t) => t.ticketNumber);
-    const merkleResult = MerkleTree.buildTree(ticketNumbers);
+    const ticketNumbers = tickets.map((ticket) => String(ticket.ticketNumber));
+    const merkleRoot = MerkleTree.buildTree(ticketNumbers).root;
 
     const snapshotHash = crypto
       .createHash('sha256')
-      .update(`${merkleResult.root}:${ticketNumbers.length}`)
+      .update(`${raffle.id}:${merkleRoot}:${raffle.commitHash}`)
       .digest('hex');
 
-    const snapshot = await prisma.drawSnapshot.upsert({
-      where: { drawId },
-      update: {
-        eligibleTicketCount: ticketNumbers.length,
-        ticketsMerkleRoot: merkleResult.root,
+    const snapshot = await prisma.drawSnapshot.create({
+      data: {
+        raffleId: raffle.id,
+        snapshotNumber: `SNAP-${Date.now()}-${raffle.id.slice(0, 8)}`,
+        totalTickets: raffle.totalTickets,
+        soldTickets: tickets.length,
+        eligibleTicketCount: tickets.length,
+        ticketUniverseHash: merkleRoot,
+        commitmentHash: raffle.commitHash,
+        secretSeedHash: raffle.commitHash,
+        publicEntropy: raffle.publicEntropy,
+        algorithmVersion: 'SHA-256-COMMIT-REVEAL-v2',
         snapshotHash,
       },
-      create: {
-        drawId,
-        eligibleTicketCount: ticketNumbers.length,
-        ticketsMerkleRoot: merkleResult.root,
-        snapshotHash,
-      },
-    });
-
-    await prisma.draw.update({
-      where: { id: drawId },
-      data: { status: DrawStatus.COMMITTED as any },
     });
 
     return {
-      drawId: draw.id,
+      drawId: raffle.id,
+      raffleId: raffle.id,
       eligibleTicketCount: snapshot.eligibleTicketCount,
-      merkleRoot: snapshot.ticketsMerkleRoot,
+      merkleRoot: snapshot.ticketUniverseHash,
       snapshotHash: snapshot.snapshotHash,
-      status: DrawStatus.COMMITTED,
+      status: 'SNAPSHOT_LOCKED',
     };
   }
 
   /**
-   * 3. Execute Provably Fair Draw, Select Winners, Create Prize Claims & Settle Escrow
+   * Execute one provably fair winner selection.
+   * Seller escrow settlement and prize delivery remain separate workflows.
    */
   async executeDraw(drawId: string) {
-    const draw = await prisma.draw.findUnique({
+    const raffle = await prisma.raffle.findUnique({
       where: { id: drawId },
       include: {
-        commitment: true,
-        snapshot: true,
-        raffle: {
-          include: { prizes: { orderBy: { tier: 'asc' } } },
-        },
+        drawSnapshot: true,
+        drawAudit: true,
       },
     });
 
-    if (!draw) {
-      throw new NotFoundException('Draw not found');
+    if (!raffle) {
+      throw new NotFoundException('Raffle not found');
     }
 
-    if (draw.status === ('EXECUTED' as any)) {
-      throw new BadRequestException('Draw has already been executed');
+    if (raffle.drawnAt || raffle.drawAudit) {
+      throw new ConflictException('This raffle draw has already been executed');
     }
 
-    let secretSeed = SECRET_SEED_STORE.get(draw.id);
-    if (!secretSeed) {
-      // Re-generate deterministic seed matching secretSeedHash if store cleared
-      secretSeed = crypto.createHash('sha256').update(`REVEAL_SEED_${draw.id}`).digest('hex');
+    if (!raffle.secretSeed || !raffle.commitHash || !raffle.publicEntropy) {
+      throw new BadRequestException('Draw commitment is missing');
     }
 
-    // Ensure snapshot exists
-    let snapshot = draw.snapshot;
-    if (!snapshot) {
-      snapshot = (await this.takeTicketSnapshot(draw.id)) as any;
+    if (!raffle.drawSnapshot) {
+      throw new BadRequestException('Take the immutable ticket snapshot before execution');
     }
 
-    const soldTickets = await prisma.ticket.findMany({
-      where: {
-        raffleId: draw.raffleId,
-        status: 'SOLD' as any,
-      },
+    const tickets = await prisma.ticket.findMany({
+      where: { raffleId: raffle.id, status: 'CONFIRMED' },
       orderBy: { ticketNumber: 'asc' },
     });
 
-    if (soldTickets.length === 0) {
-      throw new BadRequestException('No sold tickets available for draw execution');
+    if (tickets.length === 0) {
+      throw new BadRequestException('No confirmed tickets available for the draw');
     }
 
-    const soldTicketNumbers = soldTickets.map((t) => t.ticketNumber);
-    const prizes = draw.raffle.prizes;
-    const winnerCount = Math.min(prizes.length > 0 ? prizes.length : 1, soldTicketNumbers.length);
+    if (tickets.length !== raffle.drawSnapshot.eligibleTicketCount) {
+      throw new ConflictException('Eligible ticket count changed after snapshot creation');
+    }
 
-    // Call Provably Fair Draw Engine
-    const drawEngineResult = ProvablyFairDrawEngine.executeDraw(
-      secretSeed,
-      snapshot!.ticketsMerkleRoot,
-      draw.commitment?.blockHash || 'DEFAULT_BLOCK_HASH',
-      soldTicketNumbers,
-      winnerCount,
+    const ticketNumbers = tickets.map((ticket) => String(ticket.ticketNumber));
+    const currentMerkleRoot = MerkleTree.buildTree(ticketNumbers).root;
+
+    if (currentMerkleRoot !== raffle.drawSnapshot.ticketUniverseHash) {
+      throw new ConflictException('Ticket universe does not match the locked snapshot');
+    }
+
+    const drawResult = ProvablyFairDrawEngine.executeDraw(
+      raffle.secretSeed,
+      raffle.drawSnapshot.ticketUniverseHash,
+      raffle.publicEntropy,
+      ticketNumbers,
+      1,
     );
 
-    // Create Winners & Prize Claims in transaction
-    const winnersCreated = await prisma.$transaction(async (tx) => {
-      const winnerRecords: any[] = [];
+    const winningTicketNumber = Number(drawResult.winningTickets[0]);
+    const winningTicket = tickets.find(
+      (ticket) => ticket.ticketNumber === winningTicketNumber,
+    );
 
-      for (let i = 0; i < drawEngineResult.winningTickets.length; i++) {
-        const winningNum = drawEngineResult.winningTickets[i];
-        const winningTicket = soldTickets.find((t) => t.ticketNumber === winningNum)!;
-        const prize = prizes[i] || prizes[0];
+    if (!winningTicket) {
+      throw new BadRequestException('Draw engine returned an unknown winning ticket');
+    }
 
-        // Mark ticket status WINNER
-        await tx.ticket.update({
-          where: { id: winningTicket.id },
-          data: { status: 'WINNER' as any },
-        });
+    const seedHash = crypto
+      .createHash('sha256')
+      .update(raffle.secretSeed)
+      .digest('hex');
 
-        // Create Winner record
-        const winner = await tx.winner.create({
-          data: {
-            drawId: draw.id,
-            ticketId: winningTicket.id,
-            prizeId: prize.id,
-            userId: winningTicket.buyerId || 'BUYER_UNASSIGNED',
-            rank: i + 1,
-          },
-        });
+    if (seedHash !== raffle.commitHash) {
+      throw new ConflictException('Secret seed does not match the published commitment');
+    }
 
-        // Create PrizeClaim record with 30-day claim expiration
-        const claimCode = generateClaimCode();
-        const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    const executedAt = new Date();
 
-        await tx.prizeClaim.create({
-          data: {
-            winnerId: winner.id,
-            claimCode,
-            status: ClaimStatus.UNCLAIMED as any,
-            expiresAt,
-          },
-        });
-
-        winnerRecords.push({
-          ...winner,
-          winningTicketNumber: winningNum,
-          prizeTitle: prize.title,
-          claimCode,
-        });
-      }
-
-      // Create DrawResult
-      await tx.drawResult.create({
-        data: {
-          drawId: draw.id,
-          revealedSeed: secretSeed,
-          winningNumbersJson: JSON.stringify(drawEngineResult.winningTickets),
-          proofHash: drawEngineResult.proofHash,
-          verified: true,
-        },
-      });
-
-      // Update Draw and Raffle status
-      await tx.draw.update({
-        where: { id: draw.id },
-        data: {
-          status: DrawStatus.EXECUTED as any,
-          executedTime: new Date(),
-        },
+    await prisma.$transaction(async (tx) => {
+      await tx.ticket.update({
+        where: { id: winningTicket.id },
+        data: { status: 'WINNER' },
       });
 
       await tx.raffle.update({
-        where: { id: draw.raffleId },
-        data: { status: RaffleStatus.COMPLETED as any },
+        where: { id: raffle.id },
+        data: {
+          status: RaffleStatus.COMPLETED,
+          drawnAt: executedAt,
+          revealedSeed: raffle.secretSeed,
+          winningTicketNumber,
+          winnerTicketId: winningTicket.id,
+          winnerUserId: winningTicket.userId,
+        },
       });
 
-      // Audit logs
-      await tx.auditLog.create({
+      await tx.drawAudit.create({
         data: {
-          action: AuditAction.DRAW_EXECUTED as any,
-          entityType: 'DRAW',
-          entityId: draw.id,
-          changesJson: JSON.stringify({
-            raffleId: draw.raffleId,
-            winningTickets: drawEngineResult.winningTickets,
-            proofHash: drawEngineResult.proofHash,
+          raffleId: raffle.id,
+          commitHash: raffle.commitHash!,
+          secretSeed: raffle.secretSeed!,
+          publicEntropy: raffle.publicEntropy,
+          totalSoldTickets: tickets.length,
+          winningTicketNumber,
+          formulaDescription: JSON.stringify({
+            algorithm: 'SHA-256-COMMIT-REVEAL-v2',
+            merkleRoot: raffle.drawSnapshot!.ticketUniverseHash,
+            proofHash: drawResult.proofHash,
+            finalSeedHash: drawResult.finalSeedHash,
+            winningTicketNumber,
           }),
         },
       });
 
-      return winnerRecords;
+      await tx.auditLog.create({
+        data: {
+          actorType: 'SYSTEM',
+          action: AuditAction.DRAW_EXECUTED,
+          entityType: 'RAFFLE',
+          entityId: raffle.id,
+          afterState: JSON.stringify({
+            winningTicketNumber,
+            winningTicketId: winningTicket.id,
+            proofHash: drawResult.proofHash,
+          }),
+        },
+      });
     });
 
-    // Auto-trigger Raffle Escrow Settlement (15% Tax, 5% Fee, 8% Agent Commission, Net Payout)
-    await this.ledgerService.settleRaffleEscrow(draw.raffleId);
-
     return {
-      drawId: draw.id,
-      raffleTitle: draw.raffle.title,
-      executedTime: new Date(),
-      revealedSecretSeed: secretSeed,
-      secretSeedHash: draw.commitment?.secretSeedHash,
-      merkleRoot: snapshot!.ticketsMerkleRoot,
-      blockHash: draw.commitment?.blockHash,
-      winningTickets: drawEngineResult.winningTickets,
-      proofHash: drawEngineResult.proofHash,
-      winners: winnersCreated,
+      drawId: raffle.id,
+      raffleId: raffle.id,
+      raffleTitle: raffle.title,
+      executedTime: executedAt,
+      revealedSecretSeed: raffle.secretSeed,
+      secretSeedHash: raffle.commitHash,
+      merkleRoot: raffle.drawSnapshot.ticketUniverseHash,
+      blockHash: raffle.publicEntropy,
+      winningTicketNumber,
+      proofHash: drawResult.proofHash,
+      winner: {
+        ticketId: winningTicket.id,
+        ticketNumber: winningTicket.ticketNumber,
+        userId: winningTicket.userId,
+      },
+      escrowSettled: false,
     };
   }
 
   /**
-   * 4. Public Provable Fairness Verification Endpoint
+   * Public verification of the commitment, snapshot and winning ticket.
    */
   async verifyDraw(drawId: string) {
-    const draw = await prisma.draw.findUnique({
+    const raffle = await prisma.raffle.findUnique({
       where: { id: drawId },
       include: {
-        commitment: true,
-        snapshot: true,
-        result: true,
-        raffle: true,
-        winners: {
-          include: { ticket: true, prize: true },
+        drawSnapshot: true,
+        drawAudit: true,
+        winnerUser: {
+          select: { id: true, fullName: true, phone: true },
         },
       },
     });
 
-    if (!draw) {
-      throw new NotFoundException('Draw not found');
+    if (!raffle) {
+      throw new NotFoundException('Raffle not found');
     }
 
-    if (!draw.result) {
+    if (!raffle.drawSnapshot || !raffle.commitHash) {
       return {
-        drawId: draw.id,
-        status: draw.status,
-        secretSeedHash: draw.commitment?.secretSeedHash,
-        blockHash: draw.commitment?.blockHash,
-        merkleRoot: draw.snapshot?.ticketsMerkleRoot,
+        drawId: raffle.id,
+        status: raffle.status,
         isExecuted: false,
-        message: 'Draw has not been executed yet. Commitment hash is publicly verified.',
+        message: 'Draw commitment or ticket snapshot has not been created.',
       };
     }
 
-    const soldTickets = await prisma.ticket.findMany({
-      where: { raffleId: draw.raffleId, status: { in: ['SOLD' as any, 'WINNER' as any] } },
+    if (!raffle.drawAudit || !raffle.revealedSeed || !raffle.winningTicketNumber) {
+      return {
+        drawId: raffle.id,
+        status: raffle.status,
+        secretSeedHash: raffle.commitHash,
+        merkleRoot: raffle.drawSnapshot.ticketUniverseHash,
+        isExecuted: false,
+        message: 'Draw has not been executed yet.',
+      };
+    }
+
+    const tickets = await prisma.ticket.findMany({
+      where: {
+        raffleId: raffle.id,
+        status: { in: ['CONFIRMED', 'WINNER'] },
+      },
       orderBy: { ticketNumber: 'asc' },
     });
 
-    const soldTicketNumbers = soldTickets.map((t) => t.ticketNumber);
-    const expectedWinningTickets: string[] = JSON.parse(draw.result.winningNumbersJson);
+    const ticketNumbers = tickets.map((ticket) => String(ticket.ticketNumber));
 
     const isValid = ProvablyFairDrawEngine.verifyDrawProof(
-      draw.result.revealedSeed,
-      draw.commitment!.secretSeedHash,
-      draw.snapshot!.ticketsMerkleRoot,
-      draw.commitment!.blockHash,
-      soldTicketNumbers,
-      expectedWinningTickets,
+      raffle.revealedSeed,
+      raffle.commitHash,
+      raffle.drawSnapshot.ticketUniverseHash,
+      raffle.publicEntropy || '',
+      ticketNumbers,
+      [String(raffle.winningTicketNumber)],
     );
 
     return {
-      drawId: draw.id,
-      raffleTitle: draw.raffle.title,
-      executedTime: draw.executedTime,
-      revealedSecretSeed: draw.result.revealedSeed,
-      secretSeedHash: draw.commitment?.secretSeedHash,
-      ticketsMerkleRoot: draw.snapshot?.ticketsMerkleRoot,
-      blockHash: draw.commitment?.blockHash,
-      winningTickets: expectedWinningTickets,
-      proofHash: draw.result.proofHash,
+      drawId: raffle.id,
+      raffleTitle: raffle.title,
+      executedTime: raffle.drawnAt,
+      revealedSecretSeed: raffle.revealedSeed,
+      secretSeedHash: raffle.commitHash,
+      merkleRoot: raffle.drawSnapshot.ticketUniverseHash,
+      blockHash: raffle.publicEntropy,
+      winningTicketNumber: raffle.winningTicketNumber,
       isValid,
       verificationMessage: isValid
-        ? 'Provably Fair Cryptographic Check PASSED 100%'
-        : 'Provably Fair Verification FAILED',
+        ? 'Provably fair verification passed.'
+        : 'Provably fair verification failed.',
     };
   }
 
   /**
-   * Get Draw status for a Raffle
+   * Get draw information without exposing the unrevealed secret seed.
    */
   async getDrawByRaffle(raffleId: string) {
-    return prisma.draw.findFirst({
-      where: { raffleId },
+    const raffle = await prisma.raffle.findUnique({
+      where: { id: raffleId },
       include: {
-        commitment: true,
-        snapshot: true,
-        result: true,
-        winners: { include: { prize: true, user: { select: { id: true, name: true, phone: true } } } },
+        drawSnapshot: true,
+        drawAudit: true,
+        winnerUser: {
+          select: { id: true, fullName: true, phone: true },
+        },
       },
-      orderBy: { createdAt: 'desc' },
     });
+
+    if (!raffle) {
+      throw new NotFoundException('Raffle not found');
+    }
+
+    const { secretSeed: _privateSeed, ...publicRaffle } = raffle;
+
+    return {
+      ...publicRaffle,
+      drawId: raffle.id,
+      isExecuted: Boolean(raffle.drawnAt),
+    };
   }
 }

@@ -1,4 +1,4 @@
-import { DocumentType } from '@ethioluck/types';
+import { DocumentType } from '@raffle/types';
 
 export class BusinessInfoDto {
   companyName!: string;

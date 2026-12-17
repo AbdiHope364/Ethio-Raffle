@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { PaymentStatus } from '@ethioluck/types';
+import { PaymentStatus } from '@raffle/types';
 import {
   IPaymentProvider,
   PaymentInitParams,

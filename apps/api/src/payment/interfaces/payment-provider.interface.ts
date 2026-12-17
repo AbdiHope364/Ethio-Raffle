@@ -1,4 +1,4 @@
-import { PaymentStatus } from '@ethioluck/types';
+import { PaymentStatus } from '@raffle/types';
 
 export interface PaymentInitParams {
   paymentId: string;

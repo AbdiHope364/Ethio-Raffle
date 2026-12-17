@@ -1,4 +1,4 @@
-import { PaymentProvider } from '@ethioluck/types';
+import { PaymentProvider } from '@raffle/types';
 
 export class InitiatePaymentDto {
   reservationId!: string;

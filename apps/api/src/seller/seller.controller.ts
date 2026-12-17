@@ -7,7 +7,7 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
-import { UserRole, Permission, SellerStatus } from '@ethioluck/types';
+import { UserRole, Permission, SellerStatus } from '@raffle/types';
 
 @Controller('seller')
 export class SellerController {

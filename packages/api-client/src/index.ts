@@ -1,4 +1,4 @@
-import { ApiResponse, Raffle } from '@ethioluck/types';
+import { ApiResponse, Raffle } from '@raffle/types';
 
 export class EthioLuckApiClient {
   private baseUrl: string;

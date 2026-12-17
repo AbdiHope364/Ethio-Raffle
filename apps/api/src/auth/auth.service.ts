@@ -1,52 +1,38 @@
-import { Injectable, BadRequestException, UnauthorizedException, NotFoundException } from '@nestjs/common';
-import { prisma } from '@ethioluck/database';
-import { hashPassword, verifyPassword, signJwtToken } from '@ethioluck/auth';
-import { UserRole, AuthResponse } from '@ethioluck/types';
+import {
+  Injectable,
+  BadRequestException,
+  UnauthorizedException,
+  NotFoundException,
+} from '@nestjs/common';
+import { prisma } from '@raffle/database';
+import { hashPassword, verifyPassword, signJwtToken } from '@raffle/auth';
+import { UserRole, AuthResponse } from '@raffle/types';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 
 @Injectable()
 export class AuthService {
-  async register(dto: RegisterDto): Promise<AuthResponse> {
-    if (!dto.phone || !dto.password) {
-      throw new BadRequestException('Phone number and password are required');
-    }
+  private getAuthRole(role: string): UserRole {
+    // Map legacy database roles to the authorization system.
+    if (role === 'CUSTOMER') return UserRole.BUYER;
+    if (role === 'DRAW_OPERATOR') return UserRole.DRAW_ADMIN;
 
-    const existingUser = await prisma.user.findFirst({
-      where: {
-        OR: [{ phone: dto.phone }, ...(dto.email ? [{ email: dto.email }] : [])],
-      },
-    });
+    return role as UserRole;
+  }
 
-    if (existingUser) {
-      throw new BadRequestException('A user with this phone number or email already exists');
-    }
-
-    const passwordHash = await hashPassword(dto.password);
-    const role = dto.role && Object.values(UserRole).includes(dto.role) ? dto.role : UserRole.BUYER;
-
-    const user = await prisma.user.create({
-      data: {
-        phone: dto.phone,
-        email: dto.email,
-        name: dto.name,
-        passwordHash,
-        role: role as any,
-        isVerified: false,
-        wallet: {
-          create: {
-            balance: 0.0,
-            currency: 'ETB',
-          },
-        },
-      },
-    });
+  private createAuthResponse(user: {
+    id: string;
+    phone: string;
+    fullName: string;
+    role: string;
+    isVerified: boolean;
+  }): AuthResponse {
+    const role = this.getAuthRole(user.role);
 
     const accessToken = signJwtToken({
       sub: user.id,
       phone: user.phone,
-      email: user.email || undefined,
-      role: user.role as UserRole,
+      role,
     });
 
     return {
@@ -54,50 +40,90 @@ export class AuthService {
       user: {
         id: user.id,
         phone: user.phone,
-        email: user.email || undefined,
-        name: user.name || undefined,
-        role: user.role as UserRole,
+        name: user.fullName,
+        role,
         isVerified: user.isVerified,
       },
     };
   }
 
+  async register(dto: RegisterDto): Promise<AuthResponse> {
+    const phone = dto.phone?.trim();
+    const fullName = dto.fullName?.trim();
+
+    if (!phone || !dto.password || !fullName) {
+      throw new BadRequestException(
+        'Phone number, full name, and password are required',
+      );
+    }
+
+    if (fullName.length < 2) {
+      throw new BadRequestException('Full name must contain at least 2 characters');
+    }
+
+    if (dto.password.length < 8) {
+      throw new BadRequestException('Password must contain at least 8 characters');
+    }
+
+    const existingUser = await prisma.user.findUnique({
+      where: { phone },
+      select: { id: true },
+    });
+
+    if (existingUser) {
+      throw new BadRequestException(
+        'A user with this phone number already exists',
+      );
+    }
+
+    const passwordHash = await hashPassword(dto.password);
+
+    const user = await prisma.user.create({
+      data: {
+        phone,
+        fullName,
+        passwordHash,
+        role: UserRole.BUYER,
+        isVerified: false,
+      },
+      select: {
+        id: true,
+        phone: true,
+        fullName: true,
+        role: true,
+        isVerified: true,
+      },
+    });
+
+    return this.createAuthResponse(user);
+  }
+
   async login(dto: LoginDto): Promise<AuthResponse> {
-    if (!dto.phone || !dto.password) {
+    const phone = dto.phone?.trim();
+
+    if (!phone || !dto.password) {
       throw new BadRequestException('Phone number and password are required');
     }
 
     const user = await prisma.user.findUnique({
-      where: { phone: dto.phone },
+      where: { phone },
     });
 
     if (!user || !user.passwordHash) {
       throw new UnauthorizedException('Invalid phone number or password');
     }
 
+    if (user.status !== 'ACTIVE') {
+      throw new UnauthorizedException('This account is not active');
+    }
+
     const isValid = await verifyPassword(dto.password, user.passwordHash);
+
     if (!isValid) {
       throw new UnauthorizedException('Invalid phone number or password');
     }
 
-    const accessToken = signJwtToken({
-      sub: user.id,
-      phone: user.phone,
-      email: user.email || undefined,
-      role: user.role as UserRole,
-    });
-
-    return {
-      accessToken,
-      user: {
-        id: user.id,
-        phone: user.phone,
-        email: user.email || undefined,
-        name: user.name || undefined,
-        role: user.role as UserRole,
-        isVerified: user.isVerified,
-      },
-    };
+    return this.createAuthResponse(user);
   }
 
   async getMe(userId: string) {
@@ -106,10 +132,10 @@ export class AuthService {
       select: {
         id: true,
         phone: true,
-        email: true,
-        name: true,
+        fullName: true,
         role: true,
         isVerified: true,
+        status: true,
         createdAt: true,
       },
     });
@@ -118,6 +144,9 @@ export class AuthService {
       throw new NotFoundException('User profile not found');
     }
 
-    return user;
+    return {
+      ...user,
+      role: this.getAuthRole(user.role),
+    };
   }
 }

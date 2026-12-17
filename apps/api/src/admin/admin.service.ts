@@ -1,49 +1,58 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
-import { prisma } from '@ethioluck/database';
+import { prisma } from '@raffle/database';
 
 @Injectable()
 export class AdminService {
-  /**
-   * Executive Dashboard Statistics
-   */
   async getDashboardStats() {
-    const totalUsers = await prisma.user.count();
-    const totalSellers = await prisma.sellerProfile.count();
-    const verifiedSellers = await prisma.sellerProfile.count({
-      where: { status: 'APPROVED' as any },
-    });
+    const now = new Date();
 
-    const activeRaffles = await prisma.raffle.count({
-      where: { status: 'ACTIVE' as any },
-    });
-
-    const ticketsSold = await prisma.ticket.count({
-      where: { status: { in: ['SOLD' as any, 'WINNER' as any] } },
-    });
-
-    const totalSalesAggregate = await prisma.ticket.aggregate({
-      where: { status: { in: ['SOLD' as any, 'WINNER' as any] } },
-      _sum: { price: true },
-    });
-    const totalSales = totalSalesAggregate._sum.price || 0.0;
-
-    const platformFeesAggregate = await prisma.platformFee.aggregate({
-      _sum: { amount: true },
-    });
-    const platformRevenue = platformFeesAggregate._sum.amount || 0.0;
-
-    const taxTransactionsAggregate = await prisma.taxTransaction.aggregate({
-      _sum: { taxAmount: true },
-    });
-    const applicableTax = taxTransactionsAggregate._sum.taxAmount || 0.0;
-
-    const pendingClaims = await prisma.prizeClaim.count({
-      where: { status: { in: ['UNCLAIMED' as any, 'PENDING_VERIFICATION' as any] } },
-    });
-
-    const upcomingDraws = await prisma.draw.count({
-      where: { status: { in: ['SCHEDULED' as any, 'COMMITTED' as any] } },
-    });
+    const [
+      totalUsers,
+      totalSellers,
+      verifiedSellers,
+      activeRaffles,
+      ticketsSold,
+      salesAggregate,
+      taxAggregate,
+      pendingClaims,
+      upcomingDraws,
+    ] = await Promise.all([
+      prisma.user.count(),
+      prisma.seller.count(),
+      prisma.seller.count({ where: { status: 'APPROVED' } }),
+      prisma.raffle.count({ where: { status: 'ACTIVE' } }),
+      prisma.ticket.count({
+        where: { status: { in: ['CONFIRMED', 'WINNER'] } },
+      }),
+      prisma.purchaseOrder.aggregate({
+        where: { status: 'PAID' },
+        _sum: { totalAmount: true },
+      }),
+      prisma.taxLedger.aggregate({
+        _sum: { vatAmount: true },
+      }),
+      prisma.redemption.count({
+        where: {
+          deliveryStatus: {
+            in: ['PENDING_SELECTION', 'QR_GENERATED', 'DISPUTED'],
+          },
+        },
+      }),
+      prisma.raffle.count({
+        where: {
+          drawDate: { gte: now },
+          status: {
+            in: [
+              'OPEN',
+              'PUBLISHED',
+              'SALES_CLOSED',
+              'SNAPSHOT_LOCKED',
+              'DRAW_PENDING',
+            ],
+          },
+        },
+      }),
+    ]);
 
     return {
       totalUsers,
@@ -51,22 +60,18 @@ export class AdminService {
       verifiedSellers,
       activeRaffles,
       ticketsSold,
-      totalSales,
-      platformRevenue,
-      applicableTax,
+      totalSales: salesAggregate._sum.totalAmount ?? 0,
+      platformRevenue: null,
+      platformRevenueAvailable: false,
+      applicableTax: taxAggregate._sum.vatAmount ?? 0,
       pendingClaims,
       upcomingDraws,
       timestamp: new Date(),
     };
   }
 
-  /**
-   * System Reports Generator (Sales, Seller, Raffle, Payment, Tax, Platform Revenue, Winner, Draw)
-   */
   async getReport(reportType: string) {
-    const typeUpper = reportType.toUpperCase();
-
-    switch (typeUpper) {
+    switch (reportType.toUpperCase()) {
       case 'SALES':
         return this.getSalesReport();
       case 'SELLER':
@@ -92,35 +97,55 @@ export class AdminService {
   }
 
   private async getSalesReport() {
-    const totalTicketsSold = await prisma.ticket.count({ where: { status: 'SOLD' as any } });
-    const revenueAgg = await prisma.ticket.aggregate({
-      where: { status: 'SOLD' as any },
-      _sum: { price: true },
-    });
-
-    const recentPurchases = await prisma.ticket.findMany({
-      take: 20,
-      orderBy: { purchasedAt: 'desc' },
-      include: {
-        buyer: { select: { id: true, name: true, phone: true } },
-        raffle: { select: { id: true, title: true } },
-      },
-    });
+    const [totalTicketsSold, revenueAgg, recentPurchases] =
+      await Promise.all([
+        prisma.ticket.count({
+          where: { status: { in: ['CONFIRMED', 'WINNER'] } },
+        }),
+        prisma.purchaseOrder.aggregate({
+          where: { status: 'PAID' },
+          _sum: { totalAmount: true },
+        }),
+        prisma.purchaseOrder.findMany({
+          take: 20,
+          orderBy: { createdAt: 'desc' },
+          include: {
+            user: {
+              select: { id: true, fullName: true, phone: true },
+            },
+            raffle: {
+              select: { id: true, title: true },
+            },
+            paymentAttempts: {
+              orderBy: { createdAt: 'desc' },
+              take: 1,
+            },
+          },
+        }),
+      ]);
 
     return {
       reportType: 'SALES_REPORT',
       totalTicketsSold,
-      totalSalesVolume: revenueAgg._sum.price || 0.0,
+      totalSalesVolume: revenueAgg._sum.totalAmount ?? 0,
       recentPurchases,
     };
   }
 
   private async getSellerReport() {
-    const sellers = await prisma.sellerProfile.findMany({
+    const sellers = await prisma.seller.findMany({
       include: {
-        user: { select: { id: true, name: true, phone: true, email: true } },
-        business: true,
-        raffles: { select: { id: true, title: true, status: true, soldTickets: true } },
+        user: {
+          select: { id: true, fullName: true, phone: true },
+        },
+        raffles: {
+          select: {
+            id: true,
+            title: true,
+            status: true,
+            soldTickets: true,
+          },
+        },
       },
     });
 
@@ -135,8 +160,9 @@ export class AdminService {
     const raffles = await prisma.raffle.findMany({
       orderBy: { createdAt: 'desc' },
       include: {
-        sellerProfile: { select: { businessName: true } },
-        prizes: true,
+        seller: {
+          select: { id: true, businessName: true, status: true },
+        },
       },
     });
 
@@ -148,71 +174,86 @@ export class AdminService {
   }
 
   private async getPaymentReport() {
-    const payments = await prisma.payment.findMany({
-      take: 50,
-      orderBy: { createdAt: 'desc' },
-      include: { attempts: { take: 1 } },
-    });
-
-    const statusCounts = await prisma.payment.groupBy({
-      by: ['status'],
-      _count: true,
-    });
-
-    const providerCounts = await prisma.payment.groupBy({
-      by: ['provider'],
-      _count: true,
-    });
+    const [recentPayments, statusCounts, providerCounts] =
+      await Promise.all([
+        prisma.paymentAttempt.findMany({
+          take: 50,
+          orderBy: { createdAt: 'desc' },
+          include: {
+            purchaseOrder: {
+              include: {
+                raffle: {
+                  select: { id: true, title: true },
+                },
+              },
+            },
+          },
+        }),
+        prisma.paymentAttempt.groupBy({
+          by: ['status'],
+          _count: { _all: true },
+        }),
+        prisma.paymentAttempt.groupBy({
+          by: ['provider'],
+          _count: { _all: true },
+        }),
+      ]);
 
     return {
       reportType: 'PAYMENT_REPORT',
       statusCounts,
       providerCounts,
-      recentPayments: payments,
+      recentPayments,
     };
   }
 
   private async getTaxReport() {
-    const taxTxs = await prisma.taxTransaction.findMany({
+    const taxTransactions = await prisma.taxLedger.findMany({
       orderBy: { createdAt: 'desc' },
-      include: { raffle: { select: { title: true } } },
     });
 
-    const totalTaxable = taxTxs.reduce((acc, t) => acc + t.taxableAmount, 0);
-    const totalTaxCollected = taxTxs.reduce((acc, t) => acc + t.taxAmount, 0);
+    const totalTaxableRevenue = taxTransactions.reduce(
+      (total, entry) => total + entry.ticketPrice,
+      0,
+    );
+
+    const totalVatCollected = taxTransactions.reduce(
+      (total, entry) => total + entry.vatAmount,
+      0,
+    );
 
     return {
       reportType: 'TAX_REPORT',
-      vatRatePercent: 15.0,
-      totalTaxableRevenue: totalTaxable,
-      totalVatTaxCollected: totalTaxCollected,
-      taxTransactions: taxTxs,
+      vatRatePercent: 15,
+      totalTaxableRevenue,
+      totalVatTaxCollected: totalVatCollected,
+      taxTransactions,
     };
   }
 
   private async getPlatformRevenueReport() {
-    const fees = await prisma.platformFee.findMany({
-      orderBy: { createdAt: 'desc' },
-      include: { raffle: { select: { title: true } } },
-    });
-
-    const totalPlatformRevenue = fees.reduce((acc, f) => acc + f.amount, 0);
-
     return {
       reportType: 'PLATFORM_REVENUE_REPORT',
-      totalPlatformRevenue,
-      feeEntries: fees,
+      available: false,
+      totalPlatformRevenue: null,
+      feeEntries: [],
+      message:
+        'Platform fee transactions are not currently stored in a dedicated database model.',
     };
   }
 
   private async getWinnerReport() {
-    const winners = await prisma.winner.findMany({
-      orderBy: { createdAt: 'desc' },
+    const winners = await prisma.raffle.findMany({
+      where: { winnerUserId: { not: null } },
+      orderBy: { drawnAt: 'desc' },
       include: {
-        user: { select: { id: true, name: true, phone: true } },
-        prize: true,
-        ticket: { include: { raffle: true } },
-        claim: { include: { payout: true } },
+        winnerUser: {
+          select: { id: true, fullName: true, phone: true },
+        },
+        tickets: {
+          where: { status: 'WINNER' },
+        },
+        redemption: true,
       },
     });
 
@@ -224,20 +265,31 @@ export class AdminService {
   }
 
   private async getDrawReport() {
-    const draws = await prisma.draw.findMany({
-      orderBy: { createdAt: 'desc' },
-      include: {
-        raffle: { select: { id: true, title: true } },
-        commitment: true,
-        snapshot: true,
-        result: true,
-      },
-    });
+    const [snapshots, audits] = await Promise.all([
+      prisma.drawSnapshot.findMany({
+        orderBy: { createdAt: 'desc' },
+        include: {
+          raffle: {
+            select: { id: true, title: true, status: true },
+          },
+        },
+      }),
+      prisma.drawAudit.findMany({
+        orderBy: { createdAt: 'desc' },
+        include: {
+          raffle: {
+            select: { id: true, title: true, status: true },
+          },
+        },
+      }),
+    ]);
 
     return {
       reportType: 'DRAW_REPORT',
-      totalDraws: draws.length,
-      draws,
+      totalSnapshots: snapshots.length,
+      totalDrawAudits: audits.length,
+      snapshots,
+      audits,
     };
   }
 }

@@ -1,7 +1,7 @@
 import { Injectable, CanActivate, ExecutionContext, ForbiddenException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { UserRole, Permission } from '@ethioluck/types';
-import { hasPermission } from '@ethioluck/auth';
+import { UserRole, Permission } from '@raffle/types';
+import { hasPermission } from '@raffle/auth';
 import { ROLES_KEY } from '../decorators/roles.decorator';
 import { PERMISSIONS_KEY } from '../decorators/permissions.decorator';
 

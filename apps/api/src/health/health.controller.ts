@@ -1,16 +1,23 @@
 import { Controller, Get } from '@nestjs/common';
-import { dbConnectCheck } from '@ethioluck/database';
+import { prisma } from '@raffle/database';
 
 @Controller('health')
 export class HealthController {
   @Get()
   async checkHealth() {
-    const dbStatus = await dbConnectCheck();
+    let database = 'connected';
+
+    try {
+      await prisma.$queryRaw`SELECT 1`;
+    } catch {
+      database = 'disconnected';
+    }
+
     return {
-      status: 'ok',
+      status: database === 'connected' ? 'ok' : 'error',
       service: 'api',
       timestamp: new Date().toISOString(),
-      database: dbStatus,
+      database,
     };
   }
 }

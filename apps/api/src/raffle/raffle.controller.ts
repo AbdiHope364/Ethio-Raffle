@@ -7,7 +7,7 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
-import { UserRole, Permission, RaffleStatus } from '@ethioluck/types';
+import { UserRole, Permission, RaffleStatus } from '@raffle/types';
 
 @Controller('raffles')
 export class RaffleController {

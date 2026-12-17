@@ -3,323 +3,339 @@ import {
   NotFoundException,
   BadRequestException,
   UnauthorizedException,
+  ConflictException,
 } from '@nestjs/common';
-import { prisma } from '@ethioluck/database';
-import { ClaimStatus, PayoutStatus, AuditAction } from '@ethioluck/types';
-import { LedgerService } from '../ledger/ledger.service';
+import { createHash } from 'crypto';
+import { prisma } from '@raffle/database';
 import { ClaimPrizeDto, ReviewClaimDto } from './dto/claim-prize.dto';
 
 @Injectable()
 export class WinnerService {
-  constructor(private readonly ledgerService: LedgerService) {}
-
   /**
-   * Winner Dashboard: Get all prizes won by current user
+   * Get raffles won by the current user.
+   * Winner information is stored directly on the Raffle model.
    */
   async getMyWinnings(userId: string) {
-    const winners = await prisma.winner.findMany({
-      where: { userId },
-      orderBy: { createdAt: 'desc' },
+    const raffles = await prisma.raffle.findMany({
+      where: { winnerUserId: userId },
       include: {
-        prize: true,
-        ticket: {
-          include: {
-            raffle: true,
-          },
-        },
-        claim: {
-          include: {
-            payout: true,
-          },
+        redemption: true,
+        tickets: {
+          where: { status: 'WINNER' },
+          take: 1,
         },
       },
+      orderBy: { drawnAt: 'desc' },
     });
 
-    return winners.map((w) => ({
-      winnerId: w.id,
-      raffleId: w.ticket.raffleId,
-      raffleTitle: w.ticket.raffle.title,
-      ticketNumber: w.ticket.ticketNumber,
-      rank: w.rank,
-      prize: {
-        prizeId: w.prize.id,
-        title: w.prize.title,
-        description: w.prize.description,
-        prizeType: w.prize.prizeType,
-        cashValue: w.prize.cashValue,
-        imageUrl: w.prize.imageUrl,
-      },
-      claim: w.claim
-        ? {
-            claimId: w.claim.id,
-            claimCode: w.claim.claimCode,
-            status: w.claim.status,
-            claimedAt: w.claim.claimedAt,
-            expiresAt: w.claim.expiresAt,
-            payout: w.claim.payout || null,
-          }
-        : null,
-      dashboardCard: {
-        headline: 'Congratulations! You won!',
-        prizeTitle: w.prize.title,
-        raffleTitle: w.ticket.raffle.title,
-        ticketDisplay: `#${w.ticket.ticketNumber}`,
-        canClaim: w.claim ? w.claim.status === ('UNCLAIMED' as any) : false,
-      },
-    }));
+    return raffles.map((raffle) => {
+      const ticket =
+        raffle.tickets.find(
+          (item) => item.id === raffle.winnerTicketId,
+        ) ?? raffle.tickets[0];
+
+      const redemption = raffle.redemption;
+
+      return {
+        winnerId: raffle.id,
+        raffleId: raffle.id,
+        raffleTitle: raffle.title,
+        ticketNumber: ticket?.ticketNumber ?? raffle.winningTicketNumber,
+        prize: {
+          title: raffle.prizeName,
+          description: raffle.description,
+          prizeType: raffle.category === 'CASH' ? 'CASH' : 'ITEM',
+          cashValue: raffle.cashEquivalentAmount,
+          imageUrl: raffle.prizeImage,
+        },
+        claim: redemption
+          ? {
+              claimId: redemption.id,
+              claimCode: redemption.claimQrCode,
+              status: redemption.deliveryStatus,
+              choice: redemption.choice,
+              createdAt: redemption.createdAt,
+              expiresAt: redemption.autoReleaseDeadline,
+              qrScannedTimestamp: redemption.qrScannedTimestamp,
+              disputeReason: redemption.disputeReason,
+            }
+          : null,
+        dashboardCard: {
+          headline: 'Congratulations! You won!',
+          prizeTitle: raffle.prizeName,
+          raffleTitle: raffle.title,
+          ticketDisplay: ticket
+            ? `#${ticket.ticketNumber}`
+            : raffle.winningTicketNumber
+              ? `#${raffle.winningTicketNumber}`
+              : '—',
+          canClaim:
+            !!redemption &&
+            redemption.deliveryStatus === 'PENDING_SELECTION',
+        },
+      };
+    });
   }
 
   /**
-   * Initiate Prize Claim with mandatory Identity Verification check
+   * Submit a winner's claim using the secure QR claim token.
+   * This does not trigger a payout or release seller escrow.
    */
   async initiatePrizeClaim(userId: string, dto: ClaimPrizeDto) {
-    const claim = await prisma.prizeClaim.findUnique({
-      where: { claimCode: dto.claimCode },
-      include: {
-        winner: {
-          include: {
-            user: true,
-            prize: true,
-            ticket: { include: { raffle: true } },
-          },
-        },
-      },
+    if (!dto.claimCode?.trim()) {
+      throw new BadRequestException('A valid claim code is required');
+    }
+
+    const claim = await prisma.redemption.findUnique({
+      where: { claimQrCode: dto.claimCode.trim() },
+      include: { raffle: true },
     });
 
     if (!claim) {
       throw new NotFoundException('Invalid or non-existent prize claim code');
     }
 
-    if (claim.winner.userId !== userId) {
-      throw new UnauthorizedException('You are not authorized to claim this prize');
-    }
-
-    const now = new Date();
-    if (claim.expiresAt <= now || claim.status === ('EXPIRED' as any)) {
-      throw new BadRequestException('Prize claim period has expired');
-    }
-
-    if (claim.status !== ('UNCLAIMED' as any)) {
-      throw new BadRequestException(`Prize claim is already in status '${claim.status}'`);
-    }
-
-    // MANDATORY IDENTITY VERIFICATION CHECK
-    if (!claim.winner.user.isVerified) {
-      throw new BadRequestException(
-        'Identity verification required. Please submit Fayda/Government ID verification before claiming your prize.',
+    if (claim.winnerUserId !== userId) {
+      throw new UnauthorizedException(
+        'You are not authorized to claim this prize',
       );
     }
 
-    // Update claim status to PENDING_VERIFICATION
-    const updatedClaim = await prisma.prizeClaim.update({
-      where: { id: claim.id },
-      data: {
-        status: ClaimStatus.PENDING_VERIFICATION as any,
+    const suppliedHash = createHash('sha256')
+      .update(dto.claimCode.trim())
+      .digest('hex');
+
+    if (suppliedHash !== claim.claimQrHash) {
+      throw new UnauthorizedException('Claim code verification failed');
+    }
+
+    if (claim.autoReleaseDeadline <= new Date()) {
+      throw new BadRequestException('Prize claim period has expired');
+    }
+
+    if (claim.deliveryStatus !== 'PENDING_SELECTION') {
+      throw new ConflictException(
+        `This claim is already in status '${claim.deliveryStatus}'`,
+      );
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        phone: true,
+        isVerified: true,
+        kycStatus: true,
       },
     });
 
-    // Notify user
-    await prisma.notification.create({
-      data: {
-        userId,
-        title: 'Prize Claim Submitted',
-        message: `Your claim for '${claim.winner.prize.title}' (${claim.winner.ticket.raffle.title}) has been submitted for admin verification.`,
-        channel: 'IN_APP',
-      },
-    });
+    if (!user) {
+      throw new NotFoundException('Winner account not found');
+    }
 
-    // Log audit
-    await prisma.auditLog.create({
-      data: {
-        userId,
-        action: AuditAction.PRIZE_CLAIMED as any,
-        entityType: 'PRIZE_CLAIM',
-        entityId: claim.id,
-        changesJson: JSON.stringify({
-          claimCode: claim.claimCode,
-          prizeTitle: claim.winner.prize.title,
-          payoutMethod: dto.payoutMethod || 'DEFAULT',
-        }),
-      },
+    if (!user.isVerified && user.kycStatus !== 'VERIFIED') {
+      throw new BadRequestException(
+        'Identity verification is required before claiming your prize. Please complete Fayda/government ID verification.',
+      );
+    }
+
+    const updatedClaim = await prisma.$transaction(async (tx) => {
+      const updated = await tx.redemption.update({
+        where: { id: claim.id },
+        data: {
+          deliveryStatus: 'QR_GENERATED',
+        },
+      });
+
+      await tx.notification.create({
+        data: {
+          userId,
+          customerPhone: claim.winnerPhone,
+          raffleId: claim.raffleId,
+          title: 'Prize Claim Submitted',
+          message: `Your claim for '${claim.raffle.prizeName}' in '${claim.raffle.title}' has been submitted.`,
+          type: 'PRIZE_CLAIM',
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorId: userId,
+          actorType: 'USER',
+          action: 'PRIZE_CLAIMED',
+          entityType: 'REDEMPTION',
+          entityId: claim.id,
+          afterState: JSON.stringify({
+            deliveryStatus: updated.deliveryStatus,
+            raffleId: claim.raffleId,
+          }),
+        },
+      });
+
+      return updated;
     });
 
     return {
       claimId: updatedClaim.id,
-      claimCode: updatedClaim.claimCode,
-      status: updatedClaim.status,
-      message: 'Prize claim submitted successfully. Pending admin review & payout approval.',
+      claimCode: updatedClaim.claimQrCode,
+      status: updatedClaim.deliveryStatus,
+      message:
+        'Prize claim submitted. Delivery verification is pending.',
     };
   }
 
   /**
-   * Admin Review & Approval for Prize Claim (calculates 15% Ethiopian tax for cash > 1,000 ETB and processes net payout)
+   * Admin review of an existing redemption.
+   * Approval is only possible after delivery has been verified.
+   * This does not itself transfer money or settle escrow.
    */
   async adminReviewClaim(adminUserId: string, dto: ReviewClaimDto) {
-    const claim = await prisma.prizeClaim.findUnique({
+    const claim = await prisma.redemption.findUnique({
       where: { id: dto.prizeClaimId },
-      include: {
-        winner: {
-          include: {
-            user: true,
-            prize: true,
-            ticket: { include: { raffle: true } },
-          },
-        },
-      },
+      include: { raffle: true },
     });
 
     if (!claim) {
       throw new NotFoundException('Prize claim not found');
     }
 
-    if (dto.action === 'REJECT') {
-      const rejectedClaim = await prisma.prizeClaim.update({
-        where: { id: claim.id },
-        data: {
-          status: ClaimStatus.REJECTED as any,
-        },
-      });
+    if (claim.deliveryStatus === 'AUTO_APPROVED') {
+      throw new ConflictException('This claim has already been approved');
+    }
 
-      await prisma.notification.create({
-        data: {
-          userId: claim.winner.userId,
-          title: 'Prize Claim Rejected',
-          message: `Your prize claim for '${claim.winner.prize.title}' was rejected. Reason: ${dto.notes || 'Verification failed'}`,
-          channel: 'IN_APP',
-        },
+    if (dto.action === 'REJECT') {
+      const reason = dto.notes?.trim() || 'Verification failed';
+
+      const rejectedClaim = await prisma.$transaction(async (tx) => {
+        const updated = await tx.redemption.update({
+          where: { id: claim.id },
+          data: {
+            deliveryStatus: 'DISPUTED',
+            disputeReason: reason,
+            disputedAt: new Date(),
+          },
+        });
+
+        await tx.notification.create({
+          data: {
+            userId: claim.winnerUserId,
+            customerPhone: claim.winnerPhone,
+            raffleId: claim.raffleId,
+            title: 'Prize Claim Disputed',
+            message: `Your claim for '${claim.raffle.prizeName}' requires further review. Reason: ${reason}`,
+            type: 'PRIZE_CLAIM',
+          },
+        });
+
+        await tx.auditLog.create({
+          data: {
+            actorId: adminUserId,
+            actorType: 'ADMIN',
+            action: 'PRIZE_CLAIM_REJECTED',
+            entityType: 'REDEMPTION',
+            entityId: claim.id,
+            beforeState: JSON.stringify({
+              deliveryStatus: claim.deliveryStatus,
+            }),
+            afterState: JSON.stringify({
+              deliveryStatus: updated.deliveryStatus,
+              disputeReason: reason,
+            }),
+          },
+        });
+
+        return updated;
       });
 
       return {
         claimId: rejectedClaim.id,
-        status: rejectedClaim.status,
+        status: rejectedClaim.deliveryStatus,
         action: 'REJECTED',
+        message: 'Claim marked as disputed for further resolution.',
       };
     }
 
-    // APPROVE Action
-    const taxConfig = await this.ledgerService.getTaxConfiguration();
-    const grossAmount = claim.winner.prize.cashValue || 0.0;
-
-    // Calculate 15% Ethiopian Tax on cash prizes above threshold (1,000 ETB)
-    let taxDeducted = 0.0;
-    if (
-      claim.winner.prize.prizeType === 'CASH' &&
-      taxConfig.vatEnabled &&
-      grossAmount >= taxConfig.thresholdAmount
-    ) {
-      taxDeducted = grossAmount * (taxConfig.ratePercent / 100.0);
+    if (dto.action !== 'APPROVE') {
+      throw new BadRequestException('Unsupported claim review action');
     }
 
-    const netAmount = Math.max(0, grossAmount - taxDeducted);
-    const payoutMethod = 'DIRECT_WALLET_DEPOSIT';
+    if (claim.deliveryStatus !== 'VERIFIED_COMPLETE') {
+      throw new BadRequestException(
+        'Delivery must be verified before admin approval. No payout or escrow release has been performed.',
+      );
+    }
 
-    // Create PrizePayout record
-    const payout = await prisma.prizePayout.create({
-      data: {
-        prizeClaimId: claim.id,
-        grossAmount,
-        taxDeducted,
-        netAmount,
-        payoutMethod,
-        status: PayoutStatus.PROCESSING as any,
-      },
-    });
-
-    // If cash prize, deposit net amount to Winner's Wallet via LedgerService
-    if (claim.winner.prize.prizeType === 'CASH' && netAmount > 0) {
-      await this.ledgerService.depositToWallet(claim.winner.userId, {
-        amount: netAmount,
-        paymentReference: `PRIZE_PAYOUT_${payout.id}`,
+    const approvedClaim = await prisma.$transaction(async (tx) => {
+      const updated = await tx.redemption.update({
+        where: { id: claim.id },
+        data: {
+          deliveryStatus: 'AUTO_APPROVED',
+        },
       });
-    }
 
-    // Update Payout and Claim status to PAID_OUT
-    await prisma.prizePayout.update({
-      where: { id: payout.id },
-      data: {
-        status: PayoutStatus.SUCCESSFUL as any,
-        processedAt: new Date(),
-      },
-    });
+      await tx.notification.create({
+        data: {
+          userId: claim.winnerUserId,
+          customerPhone: claim.winnerPhone,
+          raffleId: claim.raffleId,
+          title: 'Prize Delivery Approved',
+          message: `Delivery verification for '${claim.raffle.prizeName}' has been approved.`,
+          type: 'PRIZE_CLAIM',
+        },
+      });
 
-    const approvedClaim = await prisma.prizeClaim.update({
-      where: { id: claim.id },
-      data: {
-        status: ClaimStatus.PAID_OUT as any,
-        claimedAt: new Date(),
-      },
-    });
+      await tx.auditLog.create({
+        data: {
+          actorId: adminUserId,
+          actorType: 'ADMIN',
+          action: 'PRIZE_DELIVERY_APPROVED',
+          entityType: 'REDEMPTION',
+          entityId: claim.id,
+          beforeState: JSON.stringify({
+            deliveryStatus: claim.deliveryStatus,
+          }),
+          afterState: JSON.stringify({
+            deliveryStatus: updated.deliveryStatus,
+          }),
+        },
+      });
 
-    // Log notification & audit trail
-    await prisma.notification.create({
-      data: {
-        userId: claim.winner.userId,
-        title: 'Prize Payout Approved & Paid!',
-        message: `Congratulations! Your prize '${claim.winner.prize.title}' has been approved. Net amount of ${netAmount} ETB (Gross: ${grossAmount} ETB, Tax: ${taxDeducted} ETB) has been credited to your wallet.`,
-        channel: 'IN_APP',
-      },
-    });
-
-    await prisma.auditLog.create({
-      data: {
-        userId: adminUserId,
-        action: AuditAction.PAYOUT_PROCESSED as any,
-        entityType: 'PRIZE_PAYOUT',
-        entityId: payout.id,
-        changesJson: JSON.stringify({
-          winnerUserId: claim.winner.userId,
-          grossAmount,
-          taxDeducted,
-          netAmount,
-          payoutMethod,
-        }),
-      },
+      return updated;
     });
 
     return {
       claimId: approvedClaim.id,
-      status: approvedClaim.status,
-      payoutId: payout.id,
-      grossAmount,
-      taxDeducted,
-      netAmount,
-      payoutStatus: PayoutStatus.SUCCESSFUL,
-      message: 'Prize claim approved and net payout processed successfully.',
+      status: approvedClaim.deliveryStatus,
+      action: 'APPROVED',
+      escrowSettled: false,
+      payoutProcessed: false,
+      message:
+        'Delivery verification approved. Financial settlement remains a separate workflow.',
     };
   }
 
   /**
-   * Get all claims for Admin review queue
+   * Admin queue of all winner redemptions.
    */
   async getAdminClaimsQueue() {
-    return prisma.prizeClaim.findMany({
-      orderBy: { createdAt: 'desc' },
+    return prisma.redemption.findMany({
       include: {
-        winner: {
-          include: {
-            user: { select: { id: true, name: true, phone: true, isVerified: true } },
-            prize: true,
-            ticket: { include: { raffle: true } },
-          },
-        },
-        payout: true,
+        raffle: true,
       },
+      orderBy: { createdAt: 'desc' },
     });
   }
 
   /**
-   * Get user claim history
+   * Get redemption history for the current winner.
    */
   async getMyClaims(userId: string) {
-    return prisma.prizeClaim.findMany({
-      where: { winner: { userId } },
-      orderBy: { createdAt: 'desc' },
+    return prisma.redemption.findMany({
+      where: { winnerUserId: userId },
       include: {
-        winner: {
-          include: { prize: true, ticket: { include: { raffle: true } } },
-        },
-        payout: true,
+        raffle: true,
       },
+      orderBy: { createdAt: 'desc' },
     });
   }
 }

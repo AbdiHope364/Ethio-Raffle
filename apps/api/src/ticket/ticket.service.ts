@@ -1,47 +1,78 @@
-import { Injectable, BadRequestException, NotFoundException, ConflictException } from '@nestjs/common';
-import { prisma } from '@ethioluck/database';
-import { ReservationStatus, TicketStatus, RaffleStatus } from '@ethioluck/types';
+import {
+  Injectable,
+  BadRequestException,
+  NotFoundException,
+  ConflictException,
+} from '@nestjs/common';
+import { randomUUID } from 'crypto';
+import { prisma } from '@raffle/database';
+import { RaffleStatus, TicketStatus } from '@raffle/types';
 import { ReserveTicketDto } from './dto/reserve-ticket.dto';
 import { ConfirmTicketDto } from './dto/confirm-ticket.dto';
 
-function padTicketNumber(num: number | string, maxDigits: number = 5): string {
-  const digits = typeof num === 'number' ? num.toString() : num;
-  return digits.padStart(maxDigits, '0');
-}
+const RESERVATION_MINUTES = 5;
 
-export interface TicketPoolItem {
-  ticketNumber: string;
-  status: 'AVAILABLE' | 'RESERVED' | 'SOLD';
-  expiresInSeconds?: number;
+function padTicketNumber(num: number, maxDigits = 5): string {
+  return String(num).padStart(maxDigits, '0');
 }
 
 @Injectable()
 export class TicketService {
+  /**
+   * Expire unpaid purchase orders and release their reserved ticket rows.
+   * Only RESERVED tickets linked to expired PENDING orders are deleted.
+   */
   async cleanupExpiredReservations(raffleId?: string) {
     const now = new Date();
-    const expiredReservations = await prisma.ticketReservation.findMany({
+
+    const expiredOrders = await prisma.purchaseOrder.findMany({
       where: {
-        raffleId: raffleId ? raffleId : undefined,
-        status: ReservationStatus.PENDING as any,
+        raffleId: raffleId || undefined,
+        status: 'PENDING',
         expiresAt: { lte: now },
       },
+      select: { id: true },
     });
 
-    if (expiredReservations.length > 0) {
-      await prisma.ticketReservation.updateMany({
-        where: {
-          id: { in: expiredReservations.map((r) => r.id) },
-        },
-        data: {
-          status: ReservationStatus.EXPIRED as any,
-        },
-      });
+    if (expiredOrders.length === 0) {
+      return 0;
     }
 
-    return expiredReservations.length;
+    const orderIds = expiredOrders.map((order) => order.id);
+
+    await prisma.$transaction(async (tx) => {
+      await tx.ticket.deleteMany({
+        where: {
+          purchaseOrderId: { in: orderIds },
+          status: TicketStatus.RESERVED,
+        },
+      });
+
+      await tx.purchaseOrder.updateMany({
+        where: {
+          id: { in: orderIds },
+          status: 'PENDING',
+        },
+        data: { status: 'EXPIRED' },
+      });
+    });
+
+    return expiredOrders.length;
   }
 
-  async getTicketPool(raffleId: string, offset: number = 1, limit: number = 100) {
+  async getTicketPool(
+    raffleId: string,
+    offset = 1,
+    limit = 100,
+  ) {
+    if (!Number.isInteger(offset) || offset < 1) {
+      throw new BadRequestException('Offset must be a positive integer');
+    }
+
+    if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
+      throw new BadRequestException('Limit must be between 1 and 500');
+    }
+
     await this.cleanupExpiredReservations(raffleId);
 
     const raffle = await prisma.raffle.findUnique({
@@ -53,55 +84,92 @@ export class TicketService {
     }
 
     const now = new Date();
-
-    const soldTickets = await prisma.ticket.findMany({
-      where: {
-        raffleId,
-        status: TicketStatus.SOLD as any,
-      },
-      select: { ticketNumber: true },
-    });
-    const soldSet = new Set(soldTickets.map((t) => t.ticketNumber));
-
-    const activeReservations = await prisma.ticketReservation.findMany({
-      where: {
-        raffleId,
-        status: ReservationStatus.PENDING as any,
-        expiresAt: { gt: now },
-      },
-      select: { ticketNumbers: true, expiresAt: true },
-    });
-
-    const reservedSet = new Set<string>();
-    const reservationExpiryMap = new Map<string, number>();
-
-    for (const res of activeReservations) {
-      const secondsLeft = Math.max(0, Math.floor((res.expiresAt.getTime() - now.getTime()) / 1000));
-      for (const num of res.ticketNumbers) {
-        reservedSet.add(num);
-        reservationExpiryMap.set(num, secondsLeft);
-      }
-    }
-
     const end = Math.min(offset + limit - 1, raffle.totalTickets);
-    const pool: TicketPoolItem[] = [];
 
-    for (let i = offset; i <= end; i++) {
-      const ticketNum = padTicketNumber(i, 5);
+    const tickets = await prisma.ticket.findMany({
+      where: {
+        raffleId,
+        ticketNumber: { gte: offset, lte: end },
+        status: {
+          in: [
+            TicketStatus.SOLD,
+            TicketStatus.CONFIRMED,
+            TicketStatus.WINNER,
+            TicketStatus.RESERVED,
+          ],
+        },
+      },
+      select: {
+        ticketNumber: true,
+        status: true,
+        reservedUntil: true,
+      },
+    });
+
+    const soldCount = await prisma.ticket.count({
+      where: {
+        raffleId,
+        status: {
+          in: [
+            TicketStatus.SOLD,
+            TicketStatus.CONFIRMED,
+            TicketStatus.WINNER,
+          ],
+        },
+      },
+    });
+
+    const activeReservedCount = await prisma.ticket.count({
+      where: {
+        raffleId,
+        status: TicketStatus.RESERVED,
+        reservedUntil: { gt: now },
+      },
+    });
+
+    const ticketMap = new Map(
+      tickets.map((ticket) => [ticket.ticketNumber, ticket]),
+    );
+
+    const pool: Array<{
+      ticketNumber: string;
+      status: 'AVAILABLE' | 'RESERVED' | 'SOLD';
+      expiresInSeconds: number | undefined;
+    }> = [];
+
+    for (let number = offset; number <= end; number++) {
+      const ticket = ticketMap.get(number);
+
       let status: 'AVAILABLE' | 'RESERVED' | 'SOLD' = 'AVAILABLE';
-      let expiresInterval: number | undefined = undefined;
+      let expiresInSeconds: number | undefined;
 
-      if (soldSet.has(ticketNum)) {
+      if (
+        ticket &&
+        [
+          TicketStatus.SOLD,
+          TicketStatus.CONFIRMED,
+          TicketStatus.WINNER,
+        ].includes(ticket.status as TicketStatus)
+      ) {
         status = 'SOLD';
-      } else if (reservedSet.has(ticketNum)) {
+      } else if (
+        ticket?.status === TicketStatus.RESERVED &&
+        ticket.reservedUntil &&
+        ticket.reservedUntil > now
+      ) {
         status = 'RESERVED';
-        expiresInterval = reservationExpiryMap.get(ticketNum);
+        expiresInSeconds = Math.max(
+          0,
+          Math.floor(
+            (ticket.reservedUntil.getTime() - now.getTime()) / 1000,
+          ),
+        );
       }
 
       pool.push({
-        ticketNumber: ticketNum,
+        ticketNumber: padTicketNumber(number),
         status,
-        expiresInSeconds: expiresInterval,
+        expiresInSeconds,
       });
     }
 
@@ -110,19 +178,24 @@ export class TicketService {
       raffleTitle: raffle.title,
       pricePerTicket: raffle.ticketPrice,
       totalTickets: raffle.totalTickets,
-      soldCount: soldSet.size,
-      reservedCount: reservedSet.size,
-      availableCount: raffle.totalTickets - (soldSet.size + reservedSet.size),
+      soldCount,
+      reservedCount: activeReservedCount,
+      availableCount: Math.max(
+        0,
+        raffle.totalTickets - soldCount - activeReservedCount,
+      ),
       pool,
     };
   }
 
   async reserveTickets(userId: string, dto: ReserveTicketDto) {
-    await this.cleanupExpiredReservations(dto.raffleId);
-
     if (!dto.ticketNumbers || dto.ticketNumbers.length === 0) {
-      throw new BadRequestException('At least one ticket number must be selected');
+      throw new BadRequestException(
+        'At least one ticket number must be selected',
+      );
     }
+
+    await this.cleanupExpiredReservations(dto.raffleId);
 
     const raffle = await prisma.raffle.findUnique({
       where: { id: dto.raffleId },
@@ -132,85 +205,177 @@ export class TicketService {
       throw new NotFoundException('Raffle not found');
     }
 
-    if (raffle.status !== ('ACTIVE' as any)) {
-      throw new BadRequestException(`Ticket sales are not active for this raffle (Status: ${raffle.status})`);
+    if (raffle.status !== RaffleStatus.ACTIVE) {
+      throw new BadRequestException(
+        `Ticket sales are not active for this raffle (Status: ${raffle.status})`,
+      );
     }
 
     if (dto.ticketNumbers.length > raffle.maxTicketsPerUser) {
-      throw new BadRequestException(`Cannot reserve more than ${raffle.maxTicketsPerUser} tickets per transaction`);
+      throw new BadRequestException(
+        `Cannot reserve more than ${raffle.maxTicketsPerUser} tickets per transaction`,
+      );
     }
 
-    const formattedNumbers = dto.ticketNumbers.map((n) => padTicketNumber(n, 5));
+    const numbers = dto.ticketNumbers.map((value) => {
+      const normalized = value.trim();
 
-    const uniqueSubmission = new Set(formattedNumbers);
-    if (uniqueSubmission.size !== formattedNumbers.length) {
-      throw new BadRequestException('Duplicate ticket numbers in reservation request');
+      if (!/^\d+$/.test(normalized)) {
+        throw new BadRequestException(
+          `Invalid ticket number: ${value}`,
+        );
+      }
+
+      const number = Number(normalized);
+
+      if (
+        !Number.isSafeInteger(number) ||
+        number < 1 ||
+        number > raffle.totalTickets
+      ) {
+        throw new BadRequestException(
+          `Ticket number ${value} is outside the valid range`,
+        );
+      }
+
+      return number;
+    });
+
+    if (new Set(numbers).size !== numbers.length) {
+      throw new BadRequestException(
+        'Duplicate ticket numbers in reservation request',
+      );
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, phone: true },
+    });
+
+    if (!user) {
+      throw new NotFoundException('User not found');
     }
 
     const now = new Date();
+    const expiresAt = new Date(
+      now.getTime() + RESERVATION_MINUTES * 60 * 1000,
+    );
 
-    const existingSold = await prisma.ticket.findMany({
-      where: {
-        raffleId: dto.raffleId,
-        ticketNumber: { in: formattedNumbers },
-        status: TicketStatus.SOLD as any,
-      },
-    });
+    const totalAmount = numbers.length * raffle.ticketPrice;
+    const orderNumber = `PUR-${Date.now()}-${randomUUID().slice(0, 8)}`;
 
-    if (existingSold.length > 0) {
-      const taken = existingSold.map((t) => t.ticketNumber).join(', ');
-      throw new ConflictException(`The following ticket(s) are already SOLD: ${taken}`);
-    }
+    try {
+      const reservation = await prisma.$transaction(async (tx) => {
+        // Check all requested numbers before creating the order.
+        const existingTickets = await tx.ticket.findMany({
+          where: {
+            raffleId: raffle.id,
+            ticketNumber: { in: numbers },
+          },
+          select: {
+            ticketNumber: true,
+            status: true,
+            reservedUntil: true,
+          },
+        });
 
-    const activeReservations = await prisma.ticketReservation.findMany({
-      where: {
-        raffleId: dto.raffleId,
-        status: ReservationStatus.PENDING as any,
-        expiresAt: { gt: now },
-      },
-    });
+        if (existingTickets.length > 0) {
+          const unavailable = existingTickets
+            .map((ticket) => padTicketNumber(ticket.ticketNumber))
+            .join(', ');
 
-    for (const res of activeReservations) {
-      for (const num of formattedNumbers) {
-        if (res.ticketNumbers.includes(num)) {
-          throw new ConflictException(`Ticket number ${num} is currently RESERVED by another buyer`);
+          throw new ConflictException(
+            `These ticket numbers are no longer available: ${unavailable}`,
+          );
         }
-      }
-    }
 
-    const totalAmount = formattedNumbers.length * raffle.ticketPrice;
-    const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
+        const order = await tx.purchaseOrder.create({
+          data: {
+            orderNumber,
+            customerPhone: user.phone,
+            userId: user.id,
+            raffleId: raffle.id,
+            quantity: numbers.length,
+            unitPrice: raffle.ticketPrice,
+            totalAmount,
+            status: 'PENDING',
+            expiresAt,
+          },
+        });
 
-    const reservation = await prisma.ticketReservation.create({
-      data: {
-        raffleId: dto.raffleId,
-        userId,
-        ticketNumbers: formattedNumbers,
-        ticketCount: formattedNumbers.length,
+        // The unique (raffleId, ticketNumber) constraint protects
+        // against concurrent reservations of the same ticket.
+        for (const ticketNumber of numbers) {
+          await tx.ticket.create({
+            data: {
+              raffleId: raffle.id,
+              purchaseOrderId: order.id,
+              userId: user.id,
+              customerPhone: user.phone,
+              ticketNumber,
+              purchaseMethod: 'ONLINE',
+              status: TicketStatus.RESERVED,
+              reservedUntil: expiresAt,
+              reservedByPhone: user.phone,
+            },
+          });
+        }
+
+        return order;
+      });
+
+      return {
+        reservationId: reservation.id,
+        orderNumber: reservation.orderNumber,
+        raffleId: raffle.id,
+        ticketNumbers: numbers.map((number) =>
+          padTicketNumber(number),
+        ),
+        count: numbers.length,
+        pricePerTicket: raffle.ticketPrice,
         totalAmount,
-        status: ReservationStatus.PENDING as any,
-        expiresAt,
-      },
-    });
+        expiresAt: reservation.expiresAt,
+        remainingSeconds: RESERVATION_MINUTES * 60,
+      };
+    } catch (error) {
+      if (
+        error instanceof ConflictException ||
+        error instanceof BadRequestException ||
+        error instanceof NotFoundException
+      ) {
+        throw error;
+      }
 
-    return {
-      reservationId: reservation.id,
-      raffleId: raffle.id,
-      ticketNumbers: formattedNumbers,
-      count: formattedNumbers.length,
-      pricePerTicket: raffle.ticketPrice,
-      totalAmount,
-      expiresAt: reservation.expiresAt,
-      remainingSeconds: 300,
-    };
+      // Prisma unique constraint conflict: another request reserved
+      // one or more of these numbers first.
+      if (
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException(
+          'One or more selected tickets were just reserved by another buyer. Refresh the ticket pool and try again.',
+        );
+      }
+
+      throw error;
+    }
   }
 
   async getReservationStatus(reservationId: string) {
     await this.cleanupExpiredReservations();
 
-    const reservation = await prisma.ticketReservation.findUnique({
+    const reservation = await prisma.purchaseOrder.findUnique({
       where: { id: reservationId },
-      include: { raffle: true },
+      include: {
+        tickets: {
+          select: {
+            ticketNumber: true,
+            status: true,
+          },
+        },
+      },
     });
 
     if (!reservation) {
@@ -218,101 +383,43 @@ export class TicketService {
     }
 
     const now = new Date();
-    const remainingSeconds = Math.max(0, Math.floor((reservation.expiresAt.getTime() - now.getTime()) / 1000));
+    const remainingSeconds = Math.max(
+      0,
+      Math.floor(
+        (reservation.expiresAt.getTime() - now.getTime()) / 1000,
+      ),
+    );
 
     return {
       reservationId: reservation.id,
+      orderNumber: reservation.orderNumber,
       raffleId: reservation.raffleId,
-      ticketNumbers: reservation.ticketNumbers,
+      ticketNumbers: reservation.tickets.map((ticket) =>
+        padTicketNumber(ticket.ticketNumber),
+      ),
       totalAmount: reservation.totalAmount,
       status: reservation.status,
       expiresAt: reservation.expiresAt,
       remainingSeconds,
-      isExpired: remainingSeconds === 0 || reservation.status === ('EXPIRED' as any),
+      isExpired:
+        reservation.status === 'EXPIRED' ||
+        (reservation.status === 'PENDING' && remainingSeconds === 0),
     };
   }
 
-  async confirmReservationPayment(userId: string, dto: ConfirmTicketDto) {
-    const reservation = await prisma.ticketReservation.findUnique({
-      where: { id: dto.reservationId },
-      include: { raffle: true },
-    });
-
-    if (!reservation) {
-      throw new NotFoundException('Reservation not found');
-    }
-
-    if (reservation.userId !== userId) {
-      throw new BadRequestException('Unauthorized to confirm this reservation');
-    }
-
-    const now = new Date();
-    if (reservation.expiresAt <= now || reservation.status === ('EXPIRED' as any)) {
-      throw new BadRequestException('Reservation timer has expired. Please select tickets again.');
-    }
-
-    if (reservation.status === ('CONFIRMED' as any)) {
-      throw new BadRequestException('Reservation has already been confirmed & paid');
-    }
-
-    const createdTickets = await prisma.$transaction(async (tx) => {
-      const tickets: any[] = [];
-
-      for (const ticketNum of reservation.ticketNumbers) {
-        const ticket = await tx.ticket.upsert({
-          where: {
-            raffleId_ticketNumber: {
-              raffleId: reservation.raffleId,
-              ticketNumber: ticketNum,
-            },
-          },
-          update: {
-            buyerId: userId,
-            agentId: dto.agentId || null,
-            status: TicketStatus.SOLD as any,
-            purchasedAt: new Date(),
-            ticketReservationId: reservation.id,
-          },
-          create: {
-            raffleId: reservation.raffleId,
-            buyerId: userId,
-            agentId: dto.agentId || null,
-            ticketNumber: ticketNum,
-            price: reservation.raffle.ticketPrice,
-            status: TicketStatus.SOLD as any,
-            purchasedAt: new Date(),
-            ticketReservationId: reservation.id,
-          },
-        });
-        tickets.push(ticket);
-      }
-
-      await tx.ticketReservation.update({
-        where: { id: reservation.id },
-        data: { status: ReservationStatus.CONFIRMED as any },
-      });
-
-      const updatedRaffle = await tx.raffle.update({
-        where: { id: reservation.raffleId },
-        data: {
-          soldTickets: { increment: reservation.ticketNumbers.length },
-        },
-      });
-
-      if (updatedRaffle.soldTickets >= updatedRaffle.totalTickets) {
-        await tx.raffle.update({
-          where: { id: reservation.raffleId },
-          data: { status: RaffleStatus.SALES_CLOSED as any },
-        });
-      }
-
-      return tickets;
-    });
-
-    return {
-      success: true,
-      message: `${createdTickets.length} ticket(s) confirmed and issued successfully`,
-      tickets: createdTickets,
-    };
+  /**
+   * Deliberately disabled.
+   *
+   * A client request cannot prove that a payment succeeded.
+   * Ticket issuance must be performed by verified, idempotent
+   * payment-provider fulfillment after payment verification.
+   */
+  async confirmReservationPayment(
+    _userId: string,
+    _dto: ConfirmTicketDto,
+  ): Promise<never> {
+    throw new BadRequestException(
+      'Direct payment confirmation is disabled. Tickets are issued only after the payment provider confirms a successful payment.',
+    );
   }
 }

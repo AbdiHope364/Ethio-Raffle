@@ -7,7 +7,7 @@ import { RolesGuard } from './guards/roles.guard';
 import { CurrentUser } from './decorators/current-user.decorator';
 import { Roles } from './decorators/roles.decorator';
 import { RequirePermissions } from './decorators/permissions.decorator';
-import { JwtPayload, UserRole, Permission } from '@ethioluck/types';
+import { JwtPayload, UserRole, Permission } from '@raffle/types';
 
 @Controller('auth')
 export class AuthController {

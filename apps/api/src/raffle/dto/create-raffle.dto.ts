@@ -1,4 +1,4 @@
-import { PrizeType } from '@ethioluck/types';
+import { PrizeType } from '@raffle/types';
 
 export class PrizeDto {
   tier?: number;

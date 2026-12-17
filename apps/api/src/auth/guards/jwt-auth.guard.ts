@@ -1,5 +1,5 @@
 import { Injectable, CanActivate, ExecutionContext, UnauthorizedException } from '@nestjs/common';
-import { verifyJwtToken } from '@ethioluck/auth';
+import { verifyJwtToken } from '@raffle/auth';
 
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
