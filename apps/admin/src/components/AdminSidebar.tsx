@@ -79,14 +79,14 @@ export default function AdminSidebar() {
       {/* Switch to Web Client Footer link */}
       <div className="p-4 border-t border-slate-800 space-y-3">
         <a
-          href="http://localhost:3000"
+          href="https://ethioluck.et"
           target="_blank"
           rel="noreferrer"
           className="flex items-center justify-between p-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-800 text-xs font-bold text-slate-300 border border-slate-700 transition group"
         >
           <div className="flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-emerald-400" />
-            <span>Open Web Client (3000)</span>
+            <span>Open Web Client</span>
           </div>
           <ExternalLink className="w-3.5 h-3.5 text-slate-400 group-hover:text-white" />
         </a>

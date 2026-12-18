@@ -24,7 +24,7 @@ export class ChapaProviderService implements IPaymentProvider {
       last_name: params.userName ? params.userName.split(' ')[1] || 'Buyer' : 'Buyer',
       phone_number: params.userPhone || '0900000000',
       tx_ref: params.reference,
-      callback_url: `${process.env.API_BASE_URL || 'https://api.ethioluck.et'}/api/v1/payments/webhook/CHAPA`,
+      callback_url: `${process.env.API_BASE_URL || 'https://ethioluck.et'}/api/v1/payments/webhook/CHAPA`,
       return_url: params.returnUrl || 'https://ethioluck.et/payment/success',
       customization: {
         title: 'EthioLuck Ticket Purchase',
