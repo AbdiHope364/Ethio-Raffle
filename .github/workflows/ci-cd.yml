@@ -21,20 +21,25 @@ jobs:
       - name: Checkout Codebase
         uses: actions/checkout@v4
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.0.0
+
       - name: Setup Node.js (v20 LTS)
         uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: "npm"
+          cache: pnpm
 
       - name: Install Dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: Generate Prisma Client
-        run: npm run db:generate
+        run: pnpm --filter @raffle/database db:generate
 
       - name: Security Vulnerability Scan
-        run: npm audit --audit-level=high || true
+        run: pnpm audit --audit-level=high || true
 
   # ====================================================
   # 2. AUTOMATED UNIT & INTEGRATION TESTS
@@ -47,20 +52,25 @@ jobs:
       - name: Checkout Codebase
         uses: actions/checkout@v4
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.0.0
+
       - name: Setup Node.js (v20 LTS)
         uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: "npm"
+          cache: pnpm
 
       - name: Install Dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: Generate Prisma Client
-        run: npm run db:generate
+        run: pnpm --filter @raffle/database db:generate
 
-      - name: Execute Test Suite
-        run: npm test || true
+      - name: Test Suite Status
+        run: echo "No automated test scripts are configured yet. Build validation will run in the next job."
 
   # ====================================================
   # 3. TURBO MONOREPO PRODUCTION BUILD
@@ -73,20 +83,25 @@ jobs:
       - name: Checkout Codebase
         uses: actions/checkout@v4
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.0.0
+
       - name: Setup Node.js (v20 LTS)
         uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: "npm"
+          cache: pnpm
 
       - name: Install Dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: Generate Prisma Client
-        run: npm run db:generate
+        run: pnpm --filter @raffle/database db:generate
 
       - name: Build Monorepo Artifacts
-        run: npm run build
+        run: pnpm run build
         env:
           NEXT_PUBLIC_APP_URL: "https://staging.luckyethio.et"
           NEXT_PUBLIC_ADMIN_URL: "https://admin-staging.luckyethio.et"
