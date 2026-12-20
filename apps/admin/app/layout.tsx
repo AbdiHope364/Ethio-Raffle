@@ -1,10 +1,11 @@
 import './globals.css';
 import React from 'react';
-import { ThemeProvider } from '@raffle/ui';
+import { AdminAuthProvider } from '../lib/auth-context';
 
 export const metadata = {
-  title: 'EthioLuck — Admin Operations & Oversight Portal',
-  description: 'Operations, MoR tax remittance, and draw oversight dashboard for EthioLuck',
+  title: 'EthioLuck Admin Console',
+  description:
+    'Enterprise administration, financial oversight, and regulatory compliance console for EthioLuck.',
 };
 
 export default function RootLayout({
@@ -13,11 +14,9 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className="dark" suppressHydrationWarning>
-      <body className="bg-surface text-on-surface min-h-screen transition-colors duration-200 antialiased font-sans" suppressHydrationWarning>
-        <ThemeProvider defaultTheme="dark">
-          {children}
-        </ThemeProvider>
+    <html lang="en" className="dark">
+      <body className="bg-admin-bg text-admin-text min-h-screen antialiased">
+        <AdminAuthProvider>{children}</AdminAuthProvider>
       </body>
     </html>
   );

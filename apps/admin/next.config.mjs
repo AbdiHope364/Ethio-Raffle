@@ -9,7 +9,6 @@ const nextConfig = {
   experimental: {
     outputFileTracingRoot: path.join(__dirname, '../../'),
   },
-  ...(process.env.VERCEL ? { basePath: '/admin' } : {}),
   transpilePackages: ["@raffle/ui", "@raffle/utils", "@raffle/types", "@raffle/api-client"],
   output: process.env.NEXT_OUTPUT_STANDALONE === "true" ? "standalone" : undefined,
   images: {
