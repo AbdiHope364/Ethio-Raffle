@@ -46,16 +46,16 @@ export const PhoneInput: React.FC<PhoneInputProps> = ({
 
       {/* Container: Height 48px, Slate 900 base with Slate 800 border, Slate 100 text */}
       <div
-        className={`h-12 bg-[#0f172a] border rounded-xl flex items-center transition-all duration-150 overflow-hidden ${
+        className={`h-12 bg-slate-50 dark:bg-slate-950/60 border rounded-xl flex items-center transition-all duration-150 overflow-hidden ${
           error
             ? 'border-red-500 ring-2 ring-red-500/20'
-            : 'border-[#1e293b] focus-within:border-[#059669] focus-within:ring-2 focus-within:ring-[#059669]/20'
+            : 'border-slate-200 dark:border-slate-800 focus-within:border-emerald-500 focus-within:ring-2 focus-within:ring-emerald-500/20'
         } ${disabled ? 'opacity-50 pointer-events-none' : ''}`}
       >
         {/* Phone Prefix: Hardcoded +251 flag selector with vertical Slate 800 divider */}
-        <div className="px-3.5 h-full bg-[#151b2d] flex items-center gap-1.5 text-xs font-bold text-slate-200 border-r border-[#1e293b] shrink-0 select-none">
+        <div className="px-3.5 h-full bg-slate-100 dark:bg-slate-900 flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-300 border-r border-slate-200 dark:border-slate-800 shrink-0 select-none">
           <span className="text-sm">🇪🇹</span>
-          <span className="font-mono text-emerald-400">+251</span>
+          <span className="font-mono text-emerald-600 dark:text-emerald-400">+251</span>
         </div>
 
         {/* Numeric Input Field */}
@@ -69,7 +69,7 @@ export const PhoneInput: React.FC<PhoneInputProps> = ({
           value={value}
           onChange={handleInputChange}
           placeholder={placeholder}
-          className="w-full h-full bg-transparent px-3 text-sm font-mono text-slate-100 placeholder-slate-500 focus:outline-none"
+          className="w-full h-full bg-transparent px-3 text-sm font-medium text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none"
         />
       </div>
 
