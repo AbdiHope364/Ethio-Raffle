@@ -533,10 +533,23 @@ export class AuthService {
       } catch {
         console.error('Unable to invalidate an undelivered password reset token.');
       }
-      console.error(
-        'Password reset email delivery failed.',
-        error instanceof Error ? error.name : 'Unknown error',
-      );
+      if (error instanceof Error) {
+        const mailError = error as Error & {
+          code?: string;
+          responseCode?: number;
+          command?: string;
+        };
+
+        console.error('Password reset email delivery failed:', {
+          name: mailError.name,
+          message: mailError.message,
+          code: mailError.code,
+          responseCode: mailError.responseCode,
+          command: mailError.command,
+        });
+      } else {
+        console.error('Password reset email delivery failed: Unknown error');
+      }
     }
 
     return { success: true, message: GENERIC_RESET_MESSAGE };
