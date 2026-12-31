@@ -210,6 +210,13 @@ export function verifyJwtToken(
     throw new Error('Invalid JWT identity claims');
   }
 
+  if (
+    payload.sessionVersion !== undefined &&
+    (!Number.isInteger(payload.sessionVersion) || payload.sessionVersion < 0)
+  ) {
+    throw new Error('Invalid JWT session version');
+  }
+
   const validRoles = Object.values(UserRole);
   if (!validRoles.includes(payload.role)) {
     throw new Error('Invalid JWT role');

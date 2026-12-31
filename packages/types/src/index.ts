@@ -297,6 +297,7 @@ export interface JwtPayload {
   phone: string;
   email?: string;
   role: UserRole;
+  sessionVersion?: number;
   iat?: number;
   exp?: number;
 }
