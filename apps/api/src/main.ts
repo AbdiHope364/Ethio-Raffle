@@ -22,6 +22,7 @@ async function bootstrap() {
       'https://ethioluck.et',
       'https://www.ethioluck.et',
       'https://admin.ethioluck.et',
+      'https://ethio-raffle-wf15.vercel.app',
       'https://agent.ethioluck.et',
       'http://localhost:3000',
       'http://localhost:3001',
