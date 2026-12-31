@@ -9,6 +9,7 @@
     "lint": "next lint"
   },
   "dependencies": {
+    "@raffle/auth": "workspace:^",
     "@raffle/database": "workspace:*",
     "@raffle/shared": "workspace:*",
     "@raffle/ui": "workspace:*",
