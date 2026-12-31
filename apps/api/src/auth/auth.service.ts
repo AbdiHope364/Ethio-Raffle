@@ -1,4 +1,4 @@
-import crypto from 'crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import {
   Injectable,
   BadRequestException,
@@ -500,7 +500,7 @@ export class AuthService {
       return { success: true, message: GENERIC_RESET_MESSAGE };
     }
 
-    const token = crypto.randomBytes(32).toString('base64url');
+    const token = randomBytes(32).toString('base64url');
     const tokenHash = this.hashResetToken(token);
     const expiresAt = new Date(now.getTime() + RESET_TOKEN_TTL_MS);
 
@@ -624,7 +624,7 @@ export class AuthService {
   }
 
   private hashResetToken(token: string): string {
-    return crypto.createHash('sha256').update(token).digest('hex');
+    return createHash('sha256').update(token).digest('hex');
   }
 
   private async consumeRateLimits(
@@ -648,8 +648,7 @@ export class AuthService {
 
       let allowed = true;
       for (const limit of limits) {
-        const key = crypto
-          .createHmac('sha256', secret)
+        const key = createHmac('sha256', secret)
           .update(`${limit.scope}:${limit.value}`)
           .digest('hex');
         await tx.passwordResetRateLimit.upsert({
