@@ -16,11 +16,14 @@
     "db:migrate": "pnpm --filter @raffle/database run db:migrate",
     "db:migrate:deploy": "pnpm --filter @raffle/database run db:migrate:deploy",
     "db:migrate:status": "pnpm --filter @raffle/database run db:migrate:status",
+    "test:security": "tsx --test tests/security-integrity.test.ts",
+    "test:password-reset": "tsx --tsconfig apps/api/tsconfig.json --test tests/password-reset.test.ts",
     "db:seed": "turbo run db:seed",
     "db:switch:pg": "node scripts/switch-db.js postgresql",
     "db:switch:sqlite": "node scripts/switch-db.js sqlite"
   },
   "devDependencies": {
+    "tsx": "^4.19.2",
     "turbo": "^2.3.3",
     "typescript": "^5.7.2"
   },
