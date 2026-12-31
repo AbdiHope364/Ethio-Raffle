@@ -1,7 +1,11 @@
-import { Controller, Post, Get, Body, UseGuards, HttpCode, HttpStatus } from '@nestjs/common';
+import { Controller, Post, Get, Body, UseGuards, HttpCode, HttpStatus, ValidationPipe } from '@nestjs/common';
 import { AuthService } from './auth.service';
 import { RegisterDto } from './dto/register.dto';
+import { AgentRegisterDto } from './dto/agent-register.dto';
 import { LoginDto } from './dto/login.dto';
+import { SellerRegisterDto } from './dto/seller-register.dto';
+import { ForgotPasswordDto } from './dto/forgot-password.dto';
+import { ResetPasswordDto } from './dto/reset-password.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { RolesGuard } from './guards/roles.guard';
 import { CurrentUser } from './decorators/current-user.decorator';
@@ -22,6 +26,104 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   async login(@Body() dto: LoginDto) {
     return this.authService.login(dto);
+  }
+
+  @Post('seller/register')
+  async registerSeller(
+    @Body(
+      new ValidationPipe({
+        transform: true,
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        forbidUnknownValues: true,
+      }),
+    )
+    dto: SellerRegisterDto,
+  ) {
+    return this.authService.registerSeller(dto);
+  }
+
+  @Post('agent/register')
+  async registerAgent(
+    @Body(
+      new ValidationPipe({
+        transform: true,
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        forbidUnknownValues: true,
+      }),
+    )
+    dto: AgentRegisterDto,
+  ) {
+    return this.authService.registerAgent(dto);
+  }
+
+  @Post('seller/login')
+  @HttpCode(HttpStatus.OK)
+  async sellerLogin(@Body() dto: LoginDto) {
+    return this.authService.sellerLogin(dto);
+  }
+
+  @Post('agent/login')
+  @HttpCode(HttpStatus.OK)
+  async agentLogin(@Body() dto: LoginDto) {
+    return this.authService.agentLogin(dto);
+  }
+
+  @Post('seller/forgot-password')
+  @HttpCode(HttpStatus.OK)
+  async requestSellerPasswordReset(
+    @Body(new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }))
+    dto: ForgotPasswordDto,
+  ) {
+    return this.authService.requestPasswordReset(
+      'seller',
+      dto.email,
+    );
+  }
+
+  @Post('agent/forgot-password')
+  @HttpCode(HttpStatus.OK)
+  async requestAgentPasswordReset(
+    @Body(new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }))
+    dto: ForgotPasswordDto,
+  ) {
+    return this.authService.requestPasswordReset(
+      'agent',
+      dto.email,
+    );
+  }
+
+  @Post('seller/reset-password')
+  @HttpCode(HttpStatus.OK)
+  async resetSellerPassword(
+    @Body(new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }))
+    dto: ResetPasswordDto,
+  ) {
+    return this.authService.resetPassword(
+      'seller',
+      dto.token,
+      dto.password,
+    );
+  }
+
+  @Post('agent/reset-password')
+  @HttpCode(HttpStatus.OK)
+  async resetAgentPassword(
+    @Body(new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }))
+    dto: ResetPasswordDto,
+  ) {
+    return this.authService.resetPassword(
+      'agent',
+      dto.token,
+      dto.password,
+    );
+  }
+
+  @Get('agent/me')
+  @UseGuards(JwtAuthGuard)
+  async getAgentMe(@CurrentUser('sub') userId: string) {
+    return this.authService.getAgentMe(userId);
   }
 
   @Post('logout')

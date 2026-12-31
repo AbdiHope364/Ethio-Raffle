@@ -4,7 +4,8 @@ datasource db {
 }
 
 generator client {
-  provider = "prisma-client-js"
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "rhel-openssl-3.0.x"]
 }
 
 // ====================================================
@@ -46,11 +47,13 @@ model User {
   id            String    @id @default(uuid())
   phone         String    @unique
   fullName      String
+  email         String?   @unique
   passwordHash  String?
   nationalId    String?
   role          String    @default("CUSTOMER") // CUSTOMER, AGENT, SELLER, ADMIN, SUPER_ADMIN, FINANCE_ADMIN, DRAW_OPERATOR
   roleId        String?
   roleObj       Role?     @relation(fields: [roleId], references: [id], onDelete: SetNull)
+  sessionVersion Int      @default(0)
   isVerified    Boolean   @default(false)
   kycStatus     String    @default("UNVERIFIED") // UNVERIFIED, PENDING_VERIFICATION, VERIFIED, REJECTED
   walletBalance Float     @default(0.0) // Winner wallet balance / cash payout balance
@@ -70,6 +73,30 @@ model User {
   dataSubjectRequests DataSubjectRequest[]
   initiatedApprovals  TwoPersonApproval[]  @relation("Initiator")
   authorizedApprovals TwoPersonApproval[]  @relation("Approver")
+  passwordResetTokens PasswordResetToken[]
+}
+
+model PasswordResetToken {
+  id          String    @id @default(uuid())
+  tokenHash   String    @unique
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accountType String
+  expiresAt   DateTime
+  usedAt      DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([userId, accountType])
+  @@index([expiresAt])
+}
+
+model PasswordResetRateLimit {
+  key         String
+  windowStart DateTime
+  count       Int      @default(1)
+
+  @@id([key, windowStart])
+  @@index([windowStart])
 }
 
 model Seller {
@@ -77,6 +104,11 @@ model Seller {
   userId              String   @unique
   user                User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   businessName        String
+  prizeCategory      String?
+  companyName         String?
+  businessAddress     String?
+  city                String?
+  subcity             String?
   contactPerson       String
   phone               String
   tinNumber           String?
@@ -253,8 +285,11 @@ model DrawAudit {
 
 model PurchaseOrder {
   id              String           @id @default(uuid())
-  orderNumber     String           @unique // PUR-20260830-00125
+  orderNumber     String           @unique // Unique public tracking reference
   customerPhone   String
+  customerName    String?
+  customerAddress String?
+  paymentMethod   String?
   userId          String?
   user            User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
   raffleId        String

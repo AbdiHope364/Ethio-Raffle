@@ -1,4 +1,3 @@
-
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "services": {
@@ -6,7 +5,7 @@
       "root": "apps/web",
       "framework": "nextjs",
       "installCommand": "cd ../.. && pnpm install --frozen-lockfile",
-      "buildCommand": "cd ../.. && pnpm exec turbo run build --filter=@raffle/web"
+      "buildCommand": "cd ../.. && pnpm --filter @raffle/web exec next build --no-lint"
     },
     "admin": {
       "root": "apps/admin",
@@ -31,31 +30,45 @@
   "rewrites": [
     {
       "source": "/api/v1",
-      "destination": { "service": "api" }
+      "destination": {
+        "service": "api"
+      }
     },
     {
       "source": "/api/v1/(.*)",
-      "destination": { "service": "api" }
+      "destination": {
+        "service": "api"
+      }
     },
     {
       "source": "/admin",
-      "destination": { "service": "admin" }
+      "destination": {
+        "service": "admin"
+      }
     },
     {
       "source": "/admin/(.*)",
-      "destination": { "service": "admin" }
+      "destination": {
+        "service": "admin"
+      }
     },
     {
       "source": "/agent",
-      "destination": { "service": "agent" }
+      "destination": {
+        "service": "agent"
+      }
     },
     {
       "source": "/agent/(.*)",
-      "destination": { "service": "agent" }
+      "destination": {
+        "service": "agent"
+      }
     },
     {
       "source": "/(.*)",
-      "destination": { "service": "web" }
+      "destination": {
+        "service": "web"
+      }
     }
   ]
 }

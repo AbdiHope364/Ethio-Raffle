@@ -1,4 +1,5 @@
 export class LoginDto {
-  phone!: string;
+  phone?: string;
+  email?: string;
   password!: string;
 }

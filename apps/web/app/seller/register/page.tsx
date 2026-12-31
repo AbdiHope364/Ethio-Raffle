@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import { Header, Button, PhoneInput } from '@raffle/ui';
 import {
   CheckCircle2,
@@ -19,6 +20,11 @@ import {
 } from 'lucide-react';
 
 type FormState = {
+  fullName: string;
+  password: string;
+  companyName: string;
+  address: string;
+  city: string;
   businessName: string;
   tinNumber: string;
   faydaId: string;
@@ -31,6 +37,11 @@ type FormState = {
 };
 
 const initialState: FormState = {
+  fullName: '',
+  password: '',
+  companyName: '',
+  address: '',
+  city: '',
   businessName: '',
   tinNumber: '',
   faydaId: '',
@@ -46,22 +57,96 @@ export default function SellerRegisterPage() {
   const [formData, setFormData] = useState<FormState>(initialState);
   const [submittedRef, setSubmittedRef] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const update = <K extends keyof FormState>(key: K, value: FormState[K]) =>
     setFormData((prev) => ({ ...prev, [key]: value }));
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError(null);
+
     if (!formData.agreeTerms) {
       setError(
         'Please accept the Ethiopian Regulatory & EthioLuck Seller Agreement to proceed.'
       );
       return;
     }
-    const randomRef =
-      'ETH-SELLER-' + Math.floor(100000 + Math.random() * 900000);
-    setSubmittedRef(randomRef);
+
+    if (!/^9\d{8}$/.test(formData.phoneNumber)) {
+      setError('Enter a valid Ethiopian mobile number with 9 digits.');
+      return;
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email.trim())) {
+      setError('Enter a valid email address for password recovery.');
+      return;
+    }
+
+    if (formData.password.length < 8) {
+      setError('Account password must be at least 8 characters.');
+      return;
+    }
+
+    const requiredTextFields: Array<[string, string]> = [
+      ['full name', formData.fullName],
+      ['company or legal name', formData.companyName],
+      ['business address', formData.address],
+      ['city', formData.city],
+      ['business name', formData.businessName],
+      ['TIN', formData.tinNumber],
+      ['account or merchant number', formData.accountNumber],
+    ];
+    const missingField = requiredTextFields.find(([, value]) => !value.trim());
+    if (missingField) {
+      setError(`Enter ${missingField[0]} to complete your seller application.`);
+      return;
+    }
+
+    setIsSubmitting(true);
+
+    try {
+      const response = await fetch('/api/auth/seller/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phone: `+251${formData.phoneNumber}`,
+          fullName: formData.fullName.trim(),
+          email: formData.email.trim().toLowerCase(),
+          password: formData.password,
+          businessName: formData.businessName.trim(),
+          prizeCategory: formData.prizeCategory,
+          companyName: formData.companyName.trim(),
+          tinNumber: formData.tinNumber.trim(),
+          address: formData.address.trim(),
+          city: formData.city.trim(),
+          faydaId: formData.faydaId.trim() || undefined,
+          payoutAccount: formData.accountNumber.trim()
+            ? `${formData.bankName}:${formData.accountNumber.trim()}`
+            : undefined,
+        }),
+      });
+
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok || !data.success || !data.applicationId) {
+        throw new Error(
+          data.error ||
+            data.message ||
+            'Unable to submit your seller application.'
+        );
+      }
+
+      setSubmittedRef(String(data.applicationId));
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to contact the registration service. Please try again.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -142,6 +227,68 @@ export default function SellerRegisterPage() {
                 </div>
 
                 <form onSubmit={handleSubmit} className="space-y-5 sm:space-y-6" noValidate>
+                  {/* --- Account details --- */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <Field label="Full Legal Name" required icon={<User className="w-4 h-4" />}>
+                      <input
+                        type="text"
+                        required
+                        autoComplete="name"
+                        placeholder="Your full legal name"
+                        value={formData.fullName}
+                        onChange={(e) => update('fullName', e.target.value)}
+                        className={inputCls}
+                      />
+                    </Field>
+
+                    <Field label="Account Password" required icon={<Lock className="w-4 h-4" />}>
+                      <input
+                        type="password"
+                        required
+                        minLength={8}
+                        autoComplete="new-password"
+                        placeholder="At least 8 characters"
+                        value={formData.password}
+                        onChange={(e) => update('password', e.target.value)}
+                        className={inputCls}
+                      />
+                    </Field>
+                  </div>
+
+                  {/* --- Business legal details --- */}
+                  <Field label="Registered Company / Legal Name" required icon={<Building2 className="w-4 h-4" />}>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Legal name on your business documents"
+                      value={formData.companyName}
+                      onChange={(e) => update('companyName', e.target.value)}
+                      className={inputCls}
+                    />
+                  </Field>
+
+                  <Field label="Business Address" required icon={<Briefcase className="w-4 h-4" />}>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Street, building, or registered business address"
+                      value={formData.address}
+                      onChange={(e) => update('address', e.target.value)}
+                      className={inputCls}
+                    />
+                  </Field>
+
+                  <Field label="City" required icon={<Building2 className="w-4 h-4" />}>
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g. Addis Ababa"
+                      value={formData.city}
+                      onChange={(e) => update('city', e.target.value)}
+                      className={inputCls}
+                    />
+                  </Field>
+
                   {/* --- Row 1 --- */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <Field
@@ -179,13 +326,11 @@ export default function SellerRegisterPage() {
                   {/* --- Row 2 --- */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <Field
-                      label="Fayda National ID / Passport"
-                      required
+                      label="Fayda National ID / Passport (Optional)"
                       icon={<User className="w-4 h-4" />}
                     >
                       <input
                         type="text"
-                        required
                         placeholder="FIN-9876-5432"
                         value={formData.faydaId}
                         onChange={(e) => update('faydaId', e.target.value)}
@@ -217,9 +362,12 @@ export default function SellerRegisterPage() {
                   </Field>
                    </div>
                   {/* --- Row 3 --- */}
-                  <Field label="Contact Email Address" icon={<Mail className="w-4 h-4" />}>
+                  <Field label="Contact Email Address (for password recovery)" icon={<Mail className="w-4 h-4" />}>
                     <input
                       type="email"
+                      required
+                      autoComplete="email"
+                      maxLength={254}
                       placeholder="contact@business.et"
                       value={formData.email}
                       onChange={(e) => update('email', e.target.value)}
@@ -299,10 +447,11 @@ export default function SellerRegisterPage() {
                   <Button
                     variant="vip"
                     type="submit"
+                    disabled={isSubmitting}
                     className="w-full py-4 text-sm font-extrabold shadow-lg shadow-amber-500/20 inline-flex items-center justify-center gap-2"
                   >
-                    Submit Seller Application
-                    <ArrowRight className="w-4 h-4" />
+                    {isSubmitting ? 'Submitting Application...' : 'Submit Seller Application'}
+                    {!isSubmitting && <ArrowRight className="w-4 h-4" />}
                   </Button>
 
                   <p className="text-center text-[11px] text-slate-400 dark:text-slate-500">
@@ -427,6 +576,10 @@ function SuccessPanel({
             credentials within 24 business hours.
           </p>
 
+          <div className="mt-4 inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-700 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300">
+            Account status: Pending approval
+          </div>
+
           <div className="mt-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-4">
             <div className="text-[11px] uppercase tracking-wide text-slate-500 dark:text-slate-400">
               Application Reference ID
@@ -437,13 +590,12 @@ function SuccessPanel({
           </div>
 
           <div className="mt-6 flex flex-col sm:flex-row gap-3 justify-center">
-            <Button
-              variant="primary"
-              onClick={() => (window.location.href = '/')}
-              className="w-full sm:w-auto px-6 py-3 text-sm font-extrabold"
+            <Link
+              href="/seller"
+              className="inline-flex w-full sm:w-auto items-center justify-center rounded-xl bg-emerald-600 px-6 py-3 text-sm font-extrabold text-white shadow-lg shadow-emerald-600/20 transition hover:bg-emerald-700"
             >
-              Return to Landing
-            </Button>
+              Go to Seller Login
+            </Link>
             <Button
               variant="secondary"
               onClick={onReset}
